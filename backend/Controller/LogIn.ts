@@ -19,8 +19,10 @@ export const userLogIn = async (req: Request, res: Response) => {
             else {
                 const validateCredentials = await bcrypt.compare(req.body.password, userData.password);
 
+                console.log(`${process.env.JWT_ENCRYPT}`, "logInToken")
+
                 if (validateCredentials) {
-                    const token = await jwt.sign({ "email": userData.email }, `${process.env.JWT_SECRETE_KEY}`);
+                    const token = await jwt.sign({ "email": userData.email }, `${process.env.JWT_ENCRYPT}`);
                     res.status(200).json({ "Message": "Success", "token": token });
                 }
                 else {
