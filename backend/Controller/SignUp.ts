@@ -4,7 +4,7 @@ import { validateSignUpUser } from '../Validation/SignUpValidation';
 import { userOtpModel } from '../Models/UserRegisterOtp'
 
 export const checkUser = async (req: Request, res: Response) => {
-    // try {
+    try {
 
     const checkUser = await userRegisterModel.findOne({ "email": req.body.email }).exec();
 
@@ -36,7 +36,7 @@ export const checkUser = async (req: Request, res: Response) => {
             }
         }
     }
-    // } catch (error) {
-    //     res.status(500).json({ "Message": "Something Went Wrong!!" });
-    // }
+    } catch (error) {
+        res.status(500).json({ "Message": "Something Went Wrong!!" });
+    }
 };

@@ -60,7 +60,7 @@ export default function LogIn() {
             password: values.userPassword
         });
 
-        postRequest("adminLogIn", data).then((res) => {
+        postRequest("userLogIn", data).then((res) => {
             responseMessage(res)
         }).catch((err) => {
             console.log(err)
@@ -72,12 +72,15 @@ export default function LogIn() {
         if (err.Message.includes("Please check your email or password")) {
             errorMessage("Invalid Credentials")
         }
-        else if (err.Message.includes("User Not Found")) {
+        else if (err.Message.includes("User Not Exist")) {
             errorMessage("User Not Found")
         }
+        else if (err.Message.includes("Success")) {
+            localStorage.setItem("token", err.token)
+            navigate('/userPage')
+        }
         else {
-            localStorage.setItem("token", err.Message)
-            navigate(`/admin/${err.id}/createVacancy`)
+            errorMessage("Something Went Wrong");
         }
     };
 
