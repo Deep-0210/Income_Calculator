@@ -1,10 +1,10 @@
 import mongoose from "mongoose";
 
 const UserRegister = new mongoose.Schema({
-    userEmail: { type: String, required: true },
-    userPassword: { type: String, required: true }
+    email: { type: String, required: true },
+    password: { type: String, required: true }
 },
     { timestamps: true }
 );
 
-export const userRegiseterModel = mongoose.model('registerUser', UserRegister);
+export const userRegisterModel = mongoose.model('registerUser', UserRegister);
