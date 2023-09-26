@@ -21,6 +21,7 @@ export const addAmount = async (req: Request, res: Response) => {
                     amount: req.body.amount,
                     amountType: req.body.amountType,
                     description: req.body.description,
+                    date: req.body.amountDate,
                     amountDateMonth: new Date(req.body.amountDate).getMonth() + 1,
                     amountDateYear: new Date(req.body.amountDate).getFullYear()
                 };
@@ -35,19 +36,37 @@ export const addAmount = async (req: Request, res: Response) => {
     } catch (error) {
         res.status(500).json({ "Message": "Something Went Wrong" });
     }
-}
+};
 
 export const getAddedData = async (req: Request, res: Response) => {
     try {
 
+
         const userData = await userRegisterModel.findOne({ "email": req.body.email }).exec();
+
+        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: new Date().getMonth() + 1, amountDateYear: new Date().getFullYear() }).exec();
 
         const debitData = await userAmountModel.aggregate([
             { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": new Date().getMonth() + 1, "amountDateYear": new Date().getFullYear(), "amountType": "Debit" } },
             { $group: { _id: null, totalDebitAmount: { $sum: "$amount" } } }
         ]).exec();
 
-        res.send(debitData)
+        const creditData = await userAmountModel.aggregate([
+            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": new Date().getMonth() + 1, "amountDateYear": new Date().getFullYear(), "amountType": "Credit" } },
+            { $group: { _id: null, totalCreditAmount: { $sum: "$amount" } } }
+        ]).exec();
+
+
+        const pageSize = 10;
+        const pageNo = req.query.pageNo as string;
+
+        const startIndex = (parseInt(pageNo) - 1) * pageSize;
+        const endIndex = startIndex + pageSize;
+
+        const sendData = userAddedData.slice(startIndex, endIndex);
+        // console.log(sendData)
+
+        res.status(200).json({ DebitData: debitData, CreditData: creditData, UserAllDAta: sendData })
     } catch (error) {
         res.status(500).json({ "Message": "Something Went Wrong" });
     }

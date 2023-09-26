@@ -1,0 +1,193 @@
+import React, { useState } from 'react'
+import { getRequest } from '../Service/Service';
+import Table from '@mui/material/Table';
+import TableBody from '@mui/material/TableBody';
+import TableCell from '@mui/material/TableCell';
+import TableContainer from '@mui/material/TableContainer';
+import TableHead from '@mui/material/TableHead';
+import TableRow from '@mui/material/TableRow';
+import Paper from '@mui/material/Paper';
+
+export default function DataPrint({ apiCall }: { apiCall: number }) {
+
+    const Month = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    const [year, setYear] = useState<number[]>([])
+
+    React.useEffect(() => {
+        getUserSpentData()
+
+        setPageNo(1)
+
+        const currentYear = new Date().getFullYear();
+        const lastYear = new Date().getFullYear() - 10;
+
+        for (let i = currentYear; i >= lastYear; i--) {
+            setYear((data) => [...data, i])
+        }
+        // eslint-disable-next-line
+    }, [])
+
+    React.useEffect(() => {
+        if (apiCall === 1) {
+            getUserSpentData()
+        }
+        // eslint-disable-next-line
+    }, [apiCall])
+
+    // Function to get user spent data
+    const [debitAmount, setDebitAmount] = useState(0)
+    const [creditAmount, setCreditAmount] = useState(0)
+    const [profitLossCalculate, setProfitLossCalculate] = useState(0)
+    const [userAllData, setUserAllData] = useState([])
+
+    let [pageNo, setPageNo] = useState(1)
+
+    const getUserSpentData = () => {
+        getRequest('getAllData?pageNo=' + pageNo).then((res) => {
+            console.log(res)
+            setDebitAmount(res.DebitData[0]?.totalDebitAmount)
+            setCreditAmount(res.CreditData[0]?.totalCreditAmount)
+            setProfitLossCalculate(res.CreditData[0]?.totalCreditAmount - res.DebitData[0]?.totalDebitAmount)
+            setUserAllData((res.UserAllDAta).reverse())
+        }).catch((err) => {
+            console.log(err)
+        })
+    };
+
+    // Function to give style to debit and credit color
+    const amountSpentColor = (e: string): React.CSSProperties => {
+        let style: React.CSSProperties = {};
+
+        if (e === "Credit") {
+            style = { color: 'green' };
+        }
+        else {
+            style = { color: 'red' };
+        }
+
+        return style;
+    };
+
+    // Function to call previous page data
+    const [disabledPrevBtn, setDisabledPrevBtn] = useState(0)
+    const previousPage = () => {
+        if (pageNo === 1) {
+            setDisabledPrevBtn(1)
+        }
+        else {
+            setPageNo(--pageNo)
+            getUserSpentData()
+            setDisabledPrevBtn(0)
+        }
+    };
+
+    // Function to call next page data
+    const [disabledNextBtn, setDisabledNextBtn] = useState(0)
+    const nextPage = () => {
+        if (userAllData.length < 10) {
+            setDisabledNextBtn(1)
+        }
+        else {
+            setPageNo(++pageNo)
+            getUserSpentData()
+            setDisabledNextBtn(0)
+        }
+    };
+
+    return (
+        <div>
+            <div className='text-white flex justify-between'>
+                <div className='flex'>
+                    {/* div for select month */}
+                    <div className='ps-5'>
+                        <span className='ps-1'>Month:</span>
+                        <select name="month" id="month" className='rounded-lg w-full h-8 text-black px-2'>
+                            <option value="def">Please Select</option>
+                            {
+                                Month.map((e) => {
+                                    return (
+                                        <option value={e} key={e}>{e}</option>
+                                    )
+                                })
+                            }
+                        </select>
+                    </div>
+
+                    {/* div for select year */}
+                    <div className='ps-5'>
+                        <span className='ps-1'>Year:</span>
+                        <select name="year" id="year" className='rounded-lg w-full h-8 text-black px-2'>
+                            <option value="def">Please Select</option>
+                            {
+                                year?.map((e) => {
+                                    return (
+                                        <option value={e} key={e}>{e}</option>
+                                    )
+                                })
+                            }
+                        </select>
+                    </div>
+                </div>
+
+                <div className='flex'>
+                    <div className='border-2 border-white p-2.5'>
+                        <div className='text-center'>
+                            Debit Amount
+                        </div>
+                        <div className='border border-white w-[110px] my-2'></div>
+                        <div className='text-center'>{debitAmount}</div>
+                    </div>
+
+                    <div className='border-2 border-white p-2.5 ms-5'>
+                        <div className='text-center'>
+                            Credit Amount
+                        </div>
+                        <div className='border border-white w-[110px] my-2'></div>
+                        <div className='text-center'>{creditAmount}</div>
+                    </div>
+
+                    <div className='border-2 border-white p-2.5 ms-5 me-5'>
+                        {debitAmount < creditAmount ? <div className='text-center text-green-700 font-semibold'>You are in Plus</div> : <div className='text-center text-red-700 font-semibold'>You are in Minus</div>}
+                        <div className='border border-white w-[110px] my-2'></div>
+                        <div className='text-center'>{profitLossCalculate}</div>
+                    </div>
+                </div>
+            </div>
+
+            <div className='mt-10 border-white'>
+                <TableContainer component={Paper} sx={{ maxHeight: 400 }}>
+                    <Table>
+                        <TableHead>
+                            <TableRow sx={{ border: 2, borderColor: "white" }} className='bg-[#031d4e] sticky top-0'>
+                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Amount</span></TableCell>
+                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Spent Type</span></TableCell>
+                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Description</span></TableCell>
+                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Date</span></TableCell>
+                            </TableRow>
+                        </TableHead>
+                        <TableBody>
+                            {userAllData?.map((e: any) => (
+                                <TableRow key={e._id} className='bg-[#031d4e]'>
+                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.amount}</span></TableCell>
+                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }} style={amountSpentColor(e.amountType)}> <span className='text-[17px] font-semibold'>{e.amountType}</span></TableCell>
+                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.description}</span></TableCell>
+                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{(e.createdAt).split('T')[0]}</span> </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </TableContainer>
+            </div>
+
+            <div className='flex pt-5 justify-end pb-10 signUpCard'>
+                <div className=''>
+                    {disabledPrevBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Prev</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={previousPage}>Prev</button>}
+                </div>
+
+                <div className='ps-5 pe-10'>
+                    {disabledNextBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Next</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={nextPage}>Next</button>}
+                </div>
+            </div>
+        </div>
+    )
+}

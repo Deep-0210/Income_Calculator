@@ -5,7 +5,7 @@ import LogIn from './Components/LogIn';
 import SignUp from './Components/SignUp';
 import CheckOtp from './Components/CheckOtp';
 import { Data } from '../Types/Type';
-import UserMainPage from './Components/UserMainPage';
+import UserMainPage from './Components/AddAmount';
 
 function App() {
   const [userSignUpData, setUserSignUpData] = useState<Data[]>([])
