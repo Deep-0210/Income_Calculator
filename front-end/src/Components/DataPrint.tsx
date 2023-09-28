@@ -46,9 +46,22 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     const getUserSpentData = () => {
         getRequest('getAllData?pageNo=' + pageNo).then((res) => {
             console.log(res)
-            setDebitAmount(res.DebitData[0]?.totalDebitAmount)
-            setCreditAmount(res.CreditData[0]?.totalCreditAmount)
-            setProfitLossCalculate(res.CreditData[0]?.totalCreditAmount - res.DebitData[0]?.totalDebitAmount)
+            if ((res.DebitData).length > 0) {
+                setDebitAmount(res.DebitData[0]?.totalDebitAmount)
+            }
+            else {
+                setDebitAmount(0)
+            }
+
+            if ((res.CreditData).length > 0) {
+                setCreditAmount(res.CreditData[0]?.totalCreditAmount)
+            }
+            else {
+                setCreditAmount(0)
+            }
+
+            setProfitLossCalculate(((res.CreditData).length > 0 ? res.CreditData[0]?.totalCreditAmount : 0) - ((res.DebitData).length > 0 ? res.DebitData[0]?.totalDebitAmount : 0))
+
             setUserAllData((res.UserAllDAta).reverse())
             setLastPage(res.length)
         }).catch((err) => {
@@ -153,14 +166,14 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                     </div>
 
                     <div className='border-2 border-white p-2.5 ms-5 me-5'>
-                        {debitAmount < creditAmount ? <div className='text-center text-green-700 font-semibold'>You are in Plus</div> : <div className='text-center text-red-700 font-semibold'>You are in Minus</div>}
+                        {debitAmount <= creditAmount ? <div className='text-center text-green-700 font-semibold'>You are in Plus</div> : <div className='text-center text-red-700 font-semibold'>You are in Minus</div>}
                         <div className='border border-white w-[110px] my-2'></div>
                         <div className='text-center'>{profitLossCalculate}</div>
                     </div>
                 </div>
             </div>
 
-            <div className='mt-10 border-white'>
+            {userAllData.length > 0 ? <div className='mt-10 border-white'>
                 <TableContainer component={Paper} sx={{ maxHeight: 400 }}>
                     <Table>
                         <TableHead>
@@ -177,15 +190,15 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                                     <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.amount}</span></TableCell>
                                     <TableCell align="center" sx={{ border: 2, borderColor: "white" }} style={amountSpentColor(e.amountType)}> <span className='text-[17px] font-semibold'>{e.amountType}</span></TableCell>
                                     <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.description}</span></TableCell>
-                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{(e.createdAt).split('T')[0]}</span> </TableCell>
+                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.date}</span> </TableCell>
                                 </TableRow>
                             ))}
                         </TableBody>
                     </Table>
                 </TableContainer>
-            </div>
+            </div> : ""}
 
-            <div className='flex pt-5 justify-end pb-10 signUpCard'>
+            {userAllData.length > 0 ? <div className='flex pt-5 justify-end pb-10 signUpCard'>
                 <div className=''>
                     {disabledPrevBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Prev</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={previousPage}>Prev</button>}
                 </div>
@@ -193,7 +206,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                 <div className='ps-5 pe-10'>
                     {disabledNextBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Next</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={nextPage}>Next</button>}
                 </div>
-            </div>
+            </div> : ""}
         </div>
     )
 }
