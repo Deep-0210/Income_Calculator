@@ -66,7 +66,7 @@ export const getAddedData = async (req: Request, res: Response) => {
         const sendData = userAddedData.slice(startIndex, endIndex);
         // console.log(sendData)
 
-        res.status(200).json({ DebitData: debitData, CreditData: creditData, UserAllDAta: sendData })
+        res.status(200).json({ DebitData: debitData, CreditData: creditData, UserAllDAta: sendData, length: Math.ceil((userAddedData.length) / pageSize) })
     } catch (error) {
         res.status(500).json({ "Message": "Something Went Wrong" });
     }

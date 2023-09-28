@@ -39,6 +39,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     const [creditAmount, setCreditAmount] = useState(0)
     const [profitLossCalculate, setProfitLossCalculate] = useState(0)
     const [userAllData, setUserAllData] = useState([])
+    const [lastPage, setLastPage] = useState(0)
 
     let [pageNo, setPageNo] = useState(1)
 
@@ -49,6 +50,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
             setCreditAmount(res.CreditData[0]?.totalCreditAmount)
             setProfitLossCalculate(res.CreditData[0]?.totalCreditAmount - res.DebitData[0]?.totalDebitAmount)
             setUserAllData((res.UserAllDAta).reverse())
+            setLastPage(res.length)
         }).catch((err) => {
             console.log(err)
         })
@@ -73,21 +75,25 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     const previousPage = () => {
         if (pageNo === 1) {
             setDisabledPrevBtn(1)
+            setDisabledNextBtn(0)
         }
         else {
             setPageNo(--pageNo)
             getUserSpentData()
             setDisabledPrevBtn(0)
+            setDisabledNextBtn(0)
         }
     };
 
     // Function to call next page data
     const [disabledNextBtn, setDisabledNextBtn] = useState(0)
     const nextPage = () => {
-        if (userAllData.length < 10) {
+        if (lastPage === pageNo) {
             setDisabledNextBtn(1)
+            setDisabledPrevBtn(0)
         }
         else {
+            setDisabledPrevBtn(0)
             setPageNo(++pageNo)
             getUserSpentData()
             setDisabledNextBtn(0)
