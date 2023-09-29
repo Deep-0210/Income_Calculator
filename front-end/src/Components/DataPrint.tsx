@@ -40,11 +40,10 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     const [profitLossCalculate, setProfitLossCalculate] = useState(0)
     const [userAllData, setUserAllData] = useState([])
     const [lastPage, setLastPage] = useState(0)
-
     let [pageNo, setPageNo] = useState(1)
 
     const getUserSpentData = () => {
-        getRequest('getAllData?pageNo=' + pageNo).then((res) => {
+        getRequest(`getAllData?pageNo=${pageNo}`).then((res) => {
             console.log(res)
             if ((res.DebitData).length > 0) {
                 setDebitAmount(res.DebitData[0]?.totalDebitAmount)
@@ -112,6 +111,11 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
             setDisabledNextBtn(0)
         }
     };
+
+    // Function to set data per page
+    const handleRowPerPage = (e:string) => {
+
+    }
 
     return (
         <div>
@@ -198,13 +202,33 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                 </TableContainer>
             </div> : ""}
 
-            {userAllData.length > 0 ? <div className='flex pt-5 justify-end pb-10 signUpCard'>
-                <div className=''>
-                    {disabledPrevBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Prev</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={previousPage}>Prev</button>}
+            {userAllData.length > 0 ? <div className='flex pt-5 justify-between pb-10 signUpCard'>
+
+                <div className='text-white font-semibold ps-10 flex'>
+                    <div>
+                        Rows Per Page:
+                    </div>
+
+                    <div className='ps-5'>
+                        <select name="rowPerPage" id="rowPerPage" className='h-8 bg-white text-black rounded-lg px-2'>
+                            <option value="10">10</option>
+                            <option value="20">20</option>
+                            <option value="30">30</option>
+                            <option value="40">40</option>
+                            <option value="50">50</option>
+                            <option value="All">All</option>
+                        </select>
+                    </div>
                 </div>
 
-                <div className='ps-5 pe-10'>
-                    {disabledNextBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Next</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={nextPage}>Next</button>}
+                <div className='flex'>
+                    <div className=''>
+                        {disabledPrevBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Prev</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={previousPage}>Prev</button>}
+                    </div>
+
+                    <div className='ps-5 pe-10'>
+                        {disabledNextBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Next</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={nextPage}>Next</button>}
+                    </div>
                 </div>
             </div> : ""}
         </div>
