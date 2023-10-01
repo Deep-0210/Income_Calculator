@@ -4,7 +4,7 @@ import { validateSignUpUser } from '../Validation/SignUpValidation';
 import { userOtpModel } from '../Models/UserRegisterOtp'
 
 export const checkUser = async (req: Request, res: Response) => {
-    // try {
+    try {
 
         const checkUser = await userRegisterModel.findOne({ "email": req.body.email }).exec();
 
@@ -23,10 +23,8 @@ export const checkUser = async (req: Request, res: Response) => {
                 const checkOtpExist = await userOtpModel.findOne({ "email": req.body.email }).exec();
 
                 if (checkOtpExist) {
-                    // await userOtpModel.findByIdAndUpdate(checkOtpExist._id, { otp: OTP.toString() }, { new: true }).then(() => res.status(200).json({ "Message": "OTP Generated Successfully" })).catch((err) => res.status(500).json({ "Message": err }));
 
-                    await userOtpModel.findByIdAndUpdate(checkOtpExist._id, { otp: OTP.toString() }, { new: true });
-                    res.status(200).json({ "Message": "OTP Generated Successfully" })
+                    await userOtpModel.findByIdAndUpdate(checkOtpExist._id, { otp: OTP.toString() }, { new: true }).then(() => res.status(200).json({ "Message": "OTP Generated Successfully" })).catch((err) => res.status(500).json({ "Message": err }));
                 }
                 else {
                     const newOtp = {
@@ -35,11 +33,13 @@ export const checkUser = async (req: Request, res: Response) => {
                     };
 
                     const userOtp = new userOtpModel(newOtp);
+
+                    console.log("Line 42")
                     await userOtp.save().then(() => res.status(200).json({ "Message": "OTP Generated Successfully" })).catch((err) => res.status(500).json({ "Message": err }));
                 }
             }
         }
-    // } catch (error) {
-    //     res.status(500).json({ "Message": "Something Went Wrong!!" });
-    // }
+    } catch (error) {
+        res.status(500).json({ "Message": "Something Went Wrong!!" });
+    }
 };

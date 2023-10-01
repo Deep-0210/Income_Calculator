@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { getRequest } from '../Service/Service';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -13,10 +13,21 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     const Month = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     const [year, setYear] = useState<number[]>([])
 
+    const [rowPerPage, setPowPerPage] = useState(10)
+    const [debitAmount, setDebitAmount] = useState(0)
+    const [creditAmount, setCreditAmount] = useState(0)
+    const [profitLossCalculate, setProfitLossCalculate] = useState(0)
+    const [userAllData, setUserAllData] = useState([])
+    const [lastPage, setLastPage] = useState(0)
+    let [pageNo, setPageNo] = useState(1)
+    const [disabledPrevBtn, setDisabledPrevBtn] = useState(0)
+    const [disabledNextBtn, setDisabledNextBtn] = useState(0)
+
     React.useEffect(() => {
         getUserSpentData()
 
         setPageNo(1)
+        setPowPerPage(10)
 
         const currentYear = new Date().getFullYear();
         const lastYear = new Date().getFullYear() - 10;
@@ -35,15 +46,13 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     }, [apiCall])
 
     // Function to get user spent data
-    const [debitAmount, setDebitAmount] = useState(0)
-    const [creditAmount, setCreditAmount] = useState(0)
-    const [profitLossCalculate, setProfitLossCalculate] = useState(0)
-    const [userAllData, setUserAllData] = useState([])
-    const [lastPage, setLastPage] = useState(0)
-    let [pageNo, setPageNo] = useState(1)
-
     const getUserSpentData = () => {
-        getRequest(`getAllData?pageNo=${pageNo}`).then((res) => {
+        const query = {
+            pageNo: pageNo,
+            rowPerPage: rowPerPage
+        }
+
+        getRequest(`getAllData?pageNo=${JSON.stringify(query)}`).then((res) => {
             console.log(res)
             if ((res.DebitData).length > 0) {
                 setDebitAmount(res.DebitData[0]?.totalDebitAmount)
@@ -83,7 +92,6 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     };
 
     // Function to call previous page data
-    const [disabledPrevBtn, setDisabledPrevBtn] = useState(0)
     const previousPage = () => {
         if (pageNo === 1) {
             setDisabledPrevBtn(1)
@@ -98,7 +106,6 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     };
 
     // Function to call next page data
-    const [disabledNextBtn, setDisabledNextBtn] = useState(0)
     const nextPage = () => {
         if (lastPage === pageNo) {
             setDisabledNextBtn(1)
@@ -112,10 +119,10 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
         }
     };
 
-    // Function to set data per page
-    const handleRowPerPage = (e:string) => {
-
-    }
+    useEffect(() => {
+        getUserSpentData()
+        // eslint-disable-next-line
+    }, [rowPerPage])
 
     return (
         <div>
@@ -178,7 +185,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
             </div>
 
             {userAllData.length > 0 ? <div className='mt-10 border-white'>
-                <TableContainer component={Paper} sx={{ maxHeight: 400 }}>
+                <TableContainer component={Paper}>
                     <Table>
                         <TableHead>
                             <TableRow sx={{ border: 2, borderColor: "white" }} className='bg-[#031d4e] sticky top-0'>
@@ -210,13 +217,12 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                     </div>
 
                     <div className='ps-5'>
-                        <select name="rowPerPage" id="rowPerPage" className='h-8 bg-white text-black rounded-lg px-2'>
+                        <select name="rowPerPage" id="rowPerPage" className='h-8 bg-white text-black rounded-lg px-2' onChange={(e) => setPowPerPage(parseInt(e.target.value))}>
                             <option value="10">10</option>
                             <option value="20">20</option>
                             <option value="30">30</option>
                             <option value="40">40</option>
                             <option value="50">50</option>
-                            <option value="All">All</option>
                         </select>
                     </div>
                 </div>
