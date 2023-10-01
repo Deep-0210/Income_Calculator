@@ -41,32 +41,22 @@ export const addAmount = async (req: Request, res: Response) => {
 export const getAddedData = async (req: Request, res: Response) => {
     try {
 
+        const data: any = JSON.parse(req.query.pageNo as string);
+
         const userData = await userRegisterModel.findOne({ "email": req.body.email }).exec();
 
-        // const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: new Date().getMonth() + 1, amountDateYear: new Date().getFullYear() }).exec();
-        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: 9, amountDateYear: 2023 }).sort({ date: 1 }).exec();
-
-        // const debitData = await userAmountModel.aggregate([
-        //     { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": new Date().getMonth() + 1, "amountDateYear": new Date().getFullYear(), "amountType": "Debit" } },
-        //     { $group: { _id: null, totalDebitAmount: { $sum: "$amount" } } }
-        // ]).exec();
+        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: data.month, amountDateYear: data.year }).exec();
 
         const debitData = await userAmountModel.aggregate([
-            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": 9, "amountDateYear": 2023, "amountType": "Debit" } },
+            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": data.month, "amountDateYear": data.year, "amountType": "Debit" } },
             { $group: { _id: null, totalDebitAmount: { $sum: "$amount" } } }
         ]).exec();
 
-        // const creditData = await userAmountModel.aggregate([
-        //     { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": new Date().getMonth() + 1, "amountDateYear": new Date().getFullYear(), "amountType": "Credit" } },
-        //     { $group: { _id: null, totalCreditAmount: { $sum: "$amount" } } }
-        // ]).exec();
-
         const creditData = await userAmountModel.aggregate([
-            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": 9, "amountDateYear": 2023, "amountType": "Credit" } },
+            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": data.month, "amountDateYear": data.year, "amountType": "Credit" } },
             { $group: { _id: null, totalCreditAmount: { $sum: "$amount" } } }
         ]).exec();
 
-        const data: any = JSON.parse(req.query.pageNo as string);
         const startIndex = (parseInt(data.pageNo as string) - 1) * data.rowPerPage;
         const endIndex = startIndex + data.rowPerPage;
 

@@ -22,12 +22,15 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     let [pageNo, setPageNo] = useState(1)
     const [disabledPrevBtn, setDisabledPrevBtn] = useState(0)
     const [disabledNextBtn, setDisabledNextBtn] = useState(0)
+    const [filterMonth, setFilterMonth] = useState(new Date().getMonth() + 1)
+    const [filterYear, setFilterYear] = useState(new Date().getFullYear())
 
     React.useEffect(() => {
         getUserSpentData()
-
         setPageNo(1)
         setPowPerPage(10)
+        setFilterMonth(new Date().getMonth() + 1)
+        setFilterYear(new Date().getFullYear())
 
         const currentYear = new Date().getFullYear();
         const lastYear = new Date().getFullYear() - 10;
@@ -49,7 +52,9 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     const getUserSpentData = () => {
         const query = {
             pageNo: pageNo,
-            rowPerPage: rowPerPage
+            rowPerPage: rowPerPage,
+            month: filterMonth,
+            year: filterYear
         }
 
         getRequest(`getAllData?pageNo=${JSON.stringify(query)}`).then((res) => {
@@ -119,10 +124,23 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
         }
     };
 
+    // useEffect trigger when rowPerPage will change
     useEffect(() => {
         getUserSpentData()
         // eslint-disable-next-line
     }, [rowPerPage])
+
+      // useEffect trigger when filterMonth will change
+      useEffect(() => {
+        getUserSpentData()
+        // eslint-disable-next-line
+    }, [filterMonth])
+
+      // useEffect trigger when filterYear will change
+      useEffect(() => {
+        getUserSpentData()
+        // eslint-disable-next-line
+    }, [filterYear])
 
     return (
         <div>
@@ -131,7 +149,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                     {/* div for select month */}
                     <div className='ps-5'>
                         <span className='ps-1'>Month:</span>
-                        <select name="month" id="month" className='rounded-lg w-full h-8 text-black px-2'>
+                        <select name="month" value={filterMonth} onChange={(e) => setFilterMonth(parseInt(e.target.value))} id="month" className='rounded-lg w-full h-8 text-black px-2'>
                             <option value="def">Please Select</option>
                             {
                                 Month.map((e) => {
@@ -146,7 +164,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                     {/* div for select year */}
                     <div className='ps-5'>
                         <span className='ps-1'>Year:</span>
-                        <select name="year" id="year" className='rounded-lg w-full h-8 text-black px-2'>
+                        <select name="year" id="year" value={filterYear} className='rounded-lg w-full h-8 text-black px-2' onChange={(e) => setFilterYear(parseInt(e.target.value))}>
                             <option value="def">Please Select</option>
                             {
                                 year?.map((e) => {
@@ -217,7 +235,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                     </div>
 
                     <div className='ps-5'>
-                        <select name="rowPerPage" id="rowPerPage" className='h-8 bg-white text-black rounded-lg px-2' onChange={(e) => setPowPerPage(parseInt(e.target.value))}>
+                        <select name="rowPerPage" id="rowPerPage" value={rowPerPage} className='h-8 bg-white text-black rounded-lg px-2' onChange={(e) => setPowPerPage(parseInt(e.target.value))}>
                             <option value="10">10</option>
                             <option value="20">20</option>
                             <option value="30">30</option>
