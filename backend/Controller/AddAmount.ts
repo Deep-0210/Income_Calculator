@@ -45,7 +45,7 @@ export const getAddedData = async (req: Request, res: Response) => {
 
         const userData = await userRegisterModel.findOne({ "email": req.body.email }).exec();
 
-        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: data.month, amountDateYear: data.year }).exec();
+        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: data.month, amountDateYear: data.year }).sort({"date":1}).exec();
 
         const debitData = await userAmountModel.aggregate([
             { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": data.month, "amountDateYear": data.year, "amountType": "Debit" } },
