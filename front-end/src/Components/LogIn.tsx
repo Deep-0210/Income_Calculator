@@ -6,7 +6,7 @@ import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import { VscEyeClosed, VscEye } from 'react-icons/vsc'
 import { postRequest } from '../Service/Service';
-import { Data } from '../../Types/Type'
+import { Data } from './Types/Type'
 
 export default function LogIn() {
 

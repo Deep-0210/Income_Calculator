@@ -1,7 +1,7 @@
 import React, { useEffect } from 'react'
 import * as Yup from 'yup'
 import { useFormik } from 'formik'
-import { Data } from '../../Types/Type'
+import { Data } from './Types/Type'
 import { useNavigate } from 'react-router-dom'
 import { postRequest } from '../Service/Service'
 import { ToastContainer, toast } from 'react-toastify';

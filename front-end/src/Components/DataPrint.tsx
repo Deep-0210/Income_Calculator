@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { getRequest } from '../Service/Service';
+import { deleteRequest, getRequest } from '../Service/Service';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
@@ -7,8 +7,9 @@ import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Paper from '@mui/material/Paper';
+import { EditData } from './Types/Type';
 
-export default function DataPrint({ apiCall }: { apiCall: number }) {
+export default function DataPrint({ apiCall, userData, deleteApiCall }: { apiCall: number, userData: Function, deleteApiCall: Function }) {
 
     const Month = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     const [year, setYear] = useState<number[]>([])
@@ -17,7 +18,7 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
     const [debitAmount, setDebitAmount] = useState(0)
     const [creditAmount, setCreditAmount] = useState(0)
     const [profitLossCalculate, setProfitLossCalculate] = useState(0)
-    const [userAllData, setUserAllData] = useState([])
+    const [userAllData, setUserAllData] = useState<EditData[]>([])
     const [lastPage, setLastPage] = useState(0)
     let [pageNo, setPageNo] = useState(1)
     const [disabledPrevBtn, setDisabledPrevBtn] = useState(0)
@@ -58,7 +59,6 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
         }
 
         getRequest(`getAllData?pageNo=${JSON.stringify(query)}`).then((res) => {
-            console.log(res)
             if ((res.DebitData).length > 0) {
                 setDebitAmount(res.DebitData[0]?.totalDebitAmount)
             }
@@ -124,20 +124,43 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
         }
     };
 
+    // Function to get click edit button data 
+    const getData = (e: React.MouseEvent<HTMLButtonElement>) => {
+        const id = (e.target as HTMLButtonElement).id;
+        const data = userAllData.filter((d) => d._id === id);
+        userData(data)
+    };
+
+    // Function to delete userData
+    const deleteUSerData = (e: React.MouseEvent<HTMLButtonElement>) => {
+        const id = (e.target as HTMLButtonElement).id;
+        deleteRequest(`deleteUserData?id=${id}`).then((res) => {
+            if (res.Message.includes("Data Deleted Successfully")) {
+                deleteApiCall(1)
+                getUserSpentData()
+            }
+            else {
+                deleteApiCall(2)
+            }
+        }).catch((err) => {
+            console.log(err)
+        })
+    }
+
     // useEffect trigger when rowPerPage will change
     useEffect(() => {
         getUserSpentData()
         // eslint-disable-next-line
     }, [rowPerPage])
 
-      // useEffect trigger when filterMonth will change
-      useEffect(() => {
+    // useEffect trigger when filterMonth will change
+    useEffect(() => {
         getUserSpentData()
         // eslint-disable-next-line
     }, [filterMonth])
 
-      // useEffect trigger when filterYear will change
-      useEffect(() => {
+    // useEffect trigger when filterYear will change
+    useEffect(() => {
         getUserSpentData()
         // eslint-disable-next-line
     }, [filterYear])
@@ -206,11 +229,12 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                 <TableContainer component={Paper}>
                     <Table>
                         <TableHead>
-                            <TableRow sx={{ border: 2, borderColor: "white" }} className='bg-[#031d4e] sticky top-0'>
+                            <TableRow sx={{ border: 2, borderColor: "white" }} className='signUpCard'>
                                 <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Amount</span></TableCell>
                                 <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Spent Type</span></TableCell>
                                 <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Description</span></TableCell>
                                 <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Date</span></TableCell>
+                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Controls</span></TableCell>
                             </TableRow>
                         </TableHead>
                         <TableBody>
@@ -220,6 +244,17 @@ export default function DataPrint({ apiCall }: { apiCall: number }) {
                                     <TableCell align="center" sx={{ border: 2, borderColor: "white" }} style={amountSpentColor(e.amountType)}> <span className='text-[17px] font-semibold'>{e.amountType}</span></TableCell>
                                     <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.description}</span></TableCell>
                                     <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.date}</span> </TableCell>
+                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}>
+                                        <div className='flex justify-center'>
+                                            <div>
+                                                <button className='bg-green-700 rounded-lg py-2 px-3 text-white font-semibold' id={e._id} onClick={getData}>Edit</button>
+                                            </div>
+
+                                            <div className='ms-3'>
+                                                <button className='bg-red-700 rounded-lg py-2 px-3 text-white font-semibold' id={e._id} onClick={deleteUSerData}>Delete</button>
+                                            </div>
+                                        </div>
+                                    </TableCell>
                                 </TableRow>
                             ))}
                         </TableBody>

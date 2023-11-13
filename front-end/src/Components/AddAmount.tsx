@@ -2,8 +2,8 @@ import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useFormik } from 'formik'
 import * as yup from 'yup'
-import { AddAmount } from '../../Types/Type'
-import { postRequest } from '../Service/Service'
+import { AddAmount, EditData } from './Types/Type'
+import { postRequest, putRequest } from '../Service/Service'
 import { ToastContainer, toast } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 import DataPrint from './DataPrint'
@@ -27,11 +27,16 @@ export default function UserMainPage() {
   });
 
   // Formik state for store value and validate value
-  const { values, errors, handleChange, handleSubmit, handleBlur, touched } = useFormik({
+  const { values, errors, setValues, handleChange, handleSubmit, handleBlur, touched } = useFormik({
     initialValues: { userAmount: "", amountType: "", description: "", spentDate: "" },
     validationSchema: validateUserData,
     onSubmit: () => {
-      submitSpentData(values)
+      if (enableEdit === 1) {
+        updateUserData(values)
+      }
+      else {
+        submitSpentData(values)
+      }
     }
   });
 
@@ -61,10 +66,36 @@ export default function UserMainPage() {
         errorMessage("Something Went Wrong");
       }
     }).catch((err) => {
-      console.log(err)
       errorMessage("Something Went Wrong");
     })
   };
+
+  // Function to update user data
+  const updateUserData = (data: AddAmount) => {
+    const Data = JSON.stringify({
+      id: editId,
+      amount: data.userAmount,
+      amountType: data.amountType,
+      description: data.description,
+      amountDate: data.spentDate
+    });
+
+    putRequest('updateUserData', Data).then((res) => {
+      if (res.Message.includes("Data Updated Successfully")) {
+        successMessage("Data Updated Successfully");
+        values.userAmount = ""
+        values.amountType = ""
+        values.description = ""
+        values.spentDate = ""
+        setApiCall(1)
+        setTimeout(() => {
+          setApiCall(0)
+        }, 200)
+      }
+    }).catch((err) => {
+      errorMessage("Something Went Wrong")
+    })
+  }
 
   // Function to print error Message
   const errorMessage = (data: string) => {
@@ -83,6 +114,33 @@ export default function UserMainPage() {
       autoClose: 3000
     });
   };
+
+  // Function to set user data when user click on edit button
+  const [enableEdit, setEnableEdit] = useState<number>(0)
+  const [editId, setEditId] = useState<string>('')
+  const userData = (e: Array<EditData>) => {
+    if (e[0]) {
+      setEnableEdit(1)
+      setEditId(e[0]?._id)
+      const value = {
+        description: e[0]?.description,
+        userAmount: (e[0]?.amount)?.toString(),
+        amountType: e[0]?.amountType,
+        spentDate: e[0]?.date
+      }
+      setValues(value)
+    }
+  }
+
+  // Function to print success message on delete user data
+  const deleteApiCall = (e: number) => {
+    if (e === 1) {
+      successMessage("Data Deleted Successfully")
+    }
+    else {
+      errorMessage("Something Went Wrong")
+    }
+  }
 
   return (
     <div className='w-screen h-screen signUpCard'>
@@ -120,7 +178,7 @@ export default function UserMainPage() {
           </div>
 
           <div className='w-max mx-auto mt-5'>
-            <button className='bg-green-700 rounded-lg py-2 px-3'>Submit</button>
+            {enableEdit === 1 ? <button className='bg-green-700 rounded-lg py-2 px-3'>Save</button> : <button className='bg-green-700 rounded-lg py-2 px-3'>Submit</button>}
           </div>
 
         </form>
@@ -128,7 +186,7 @@ export default function UserMainPage() {
       <ToastContainer />
 
       <div className='mt-24'>
-        <DataPrint apiCall={apiCall} />
+        <DataPrint apiCall={apiCall} userData={userData} deleteApiCall={deleteApiCall} />
       </div>
     </div >
   )

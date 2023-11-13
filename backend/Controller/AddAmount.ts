@@ -45,7 +45,7 @@ export const getAddedData = async (req: Request, res: Response) => {
 
         const userData = await userRegisterModel.findOne({ "email": req.body.email }).exec();
 
-        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: data.month, amountDateYear: data.year }).sort({"date":1}).exec();
+        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: data.month, amountDateYear: data.year }).sort({ "date": 1 }).exec();
 
         const debitData = await userAmountModel.aggregate([
             { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": data.month, "amountDateYear": data.year, "amountType": "Debit" } },
@@ -63,6 +63,52 @@ export const getAddedData = async (req: Request, res: Response) => {
         const sendData = userAddedData.slice(startIndex, endIndex);
 
         res.status(200).json({ DebitData: debitData, CreditData: creditData, UserAllDAta: sendData, length: Math.ceil((userAddedData.length) / data.rowPerPage) })
+    } catch (error) {
+        res.status(500).json({ "Message": "Something Went Wrong" });
+    }
+};
+
+// Function to edit user data
+export const updateUserData = async (req: Request, res: Response) => {
+    try {
+        const userData = await userRegisterModel.findOne({ "email": req.body.email }).exec();
+
+        if (userData) {
+            const validateAmount = await validateAddAmount({ amount: req.body.amount, amountType: req.body.amountType, description: req.body.description, amountDate: req.body.amountDate });
+
+            if (validateAmount.error) {
+                res.status(400).json({ "Message": validateAmount.error.details[0].message });
+            }
+            else {
+                userAmountModel.findByIdAndUpdate(req.body.id, {
+                    amount: req.body.amount,
+                    amountType: req.body.amountType,
+                    description: req.body.description,
+                    date: req.body.amountDate,
+                    amountDateMonth: new Date(req.body.amountDate).getMonth() + 1,
+                    amountDateYear: new Date(req.body.amountDate).getFullYear()
+                }, { new: true }).then(() => res.status(200).json({ "Message": "Data Updated Successfully" })).catch((err) => res.status(500).json({ "Message": "Something Went Wrong" }));
+            }
+        }
+        else {
+            res.status(400).json({ "Message": "Something Went Wrong" })
+        }
+    } catch (error) {
+        res.status(500).json({ "Message": "Something Went Wrong" });
+    }
+};
+
+// Function to delete record from db
+export const deleteUSerData = async (req: Request, res: Response) => {
+    try {
+        const userData = await userRegisterModel.findOne({ "email": req.body.email }).exec();
+
+        if (userData) {
+            userAmountModel.findByIdAndDelete(req.query.id).then(() => res.status(200).json({ "Message": "Data Deleted Successfully" })).catch((err) => res.status(500).json({ "Message": "Something Went Wrong" }));
+        }
+        else {
+            res.status(400).json({ "Message": "Something Went Wrong" });
+        }
     } catch (error) {
         res.status(500).json({ "Message": "Something Went Wrong" });
     }

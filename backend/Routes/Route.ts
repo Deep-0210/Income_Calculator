@@ -3,7 +3,7 @@ import { checkUser } from '../Controller/SignUp';
 import { checkUserOtp } from '../Controller/CheckOtp';
 import { userLogIn } from '../Controller/LogIn';
 import { validateToken } from '../Middleware/Middleware';
-import { addAmount, getAddedData } from '../Controller/AddAmount';
+import { addAmount, deleteUSerData, getAddedData, updateUserData } from '../Controller/AddAmount';
 const route = express.Router()
 
 route.post('/checkRegisterUser', checkUser)
@@ -13,6 +13,8 @@ route.post('/userLogIn', userLogIn)
 route.use(validateToken)
 
 route.post('/addAmount', addAmount)
-route.get('/getAllData',getAddedData)
+route.get('/getAllData', getAddedData)
+route.put('/updateUserData', updateUserData)
+route.delete('/deleteUserData', deleteUSerData)
 
 export default route;

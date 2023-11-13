@@ -4,7 +4,7 @@ import { Route, BrowserRouter as Router, Routes } from 'react-router-dom';
 import LogIn from './Components/LogIn';
 import SignUp from './Components/SignUp';
 import CheckOtp from './Components/CheckOtp';
-import { Data } from '../Types/Type';
+import { Data } from './Components/Types/Type';
 import UserMainPage from './Components/AddAmount';
 
 function App() {
