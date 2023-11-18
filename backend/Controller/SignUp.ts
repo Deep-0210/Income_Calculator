@@ -34,7 +34,6 @@ export const checkUser = async (req: Request, res: Response) => {
 
                     const userOtp = new userOtpModel(newOtp);
 
-                    console.log("Line 42")
                     await userOtp.save().then(() => res.status(200).json({ "Message": "OTP Generated Successfully" })).catch((err) => res.status(500).json({ "Message": err }));
                 }
             }
