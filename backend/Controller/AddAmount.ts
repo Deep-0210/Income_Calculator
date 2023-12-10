@@ -47,6 +47,16 @@ export const getAddedData = async (req: Request, res: Response) => {
 
         const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: data.month, amountDateYear: data.year }).sort({ "date": 1 }).exec();
 
+        const userTotalDebit = await userAmountModel.aggregate([
+            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountType": "Debit" } },
+            { $group: { _id: null, totalDebitAmount: { $sum: "$amount" } } }
+        ]).exec();
+
+        const userTotalCredit = await userAmountModel.aggregate([
+            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountType": "Credit" } },
+            { $group: { _id: null, totalCreditAmount: { $sum: "$amount" } } }
+        ]).exec();
+
         const debitData = await userAmountModel.aggregate([
             { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": data.month, "amountDateYear": data.year, "amountType": "Debit" } },
             { $group: { _id: null, totalDebitAmount: { $sum: "$amount" } } }
@@ -62,7 +72,7 @@ export const getAddedData = async (req: Request, res: Response) => {
 
         const sendData = userAddedData.slice(startIndex, endIndex);
 
-        res.status(200).json({ DebitData: debitData, CreditData: creditData, UserAllDAta: sendData, length: Math.ceil((userAddedData.length) / data.rowPerPage) })
+        res.status(200).json({ DebitData: debitData, CreditData: creditData, UserAllDAta: sendData, length: Math.ceil((userAddedData.length) / data.rowPerPage), userTotalDebit: userTotalDebit, userTotalCredit: userTotalCredit })
     } catch (error) {
         res.status(500).json({ "Message": "Something Went Wrong" });
     }

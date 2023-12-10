@@ -25,6 +25,8 @@ export default function DataPrint({ apiCall, userData, deleteApiCall }: { apiCal
     const [disabledNextBtn, setDisabledNextBtn] = useState(0)
     const [filterMonth, setFilterMonth] = useState(new Date().getMonth() + 1)
     const [filterYear, setFilterYear] = useState(new Date().getFullYear())
+    const [totalDebitAmount, setTotalDebitAmount] = useState(0)
+    const [totalCreditAmount, setTotalCreditAmount] = useState(0)
 
     React.useEffect(() => {
         getUserSpentData()
@@ -59,6 +61,9 @@ export default function DataPrint({ apiCall, userData, deleteApiCall }: { apiCal
         }
 
         getRequest(`getAllData?pageNo=${JSON.stringify(query)}`).then((res) => {
+            console.log(res)
+            setTotalDebitAmount(res?.userTotalDebit[0]?.totalDebitAmount)
+            setTotalCreditAmount(res?.userTotalCredit[0]?.totalCreditAmount)
             if ((res.DebitData).length > 0) {
                 setDebitAmount(res.DebitData[0]?.totalDebitAmount)
             }
@@ -201,11 +206,33 @@ export default function DataPrint({ apiCall, userData, deleteApiCall }: { apiCal
                 </div>
 
                 <div className='flex'>
+                    <div className='border-2 border-white p-2.5 ms-5 me-5'>
+                        {totalDebitAmount <= totalCreditAmount ? <div className='text-center text-green-700 font-semibold'>You are in Plus</div> : <div className='text-center text-red-700 font-semibold'>You are in Minus</div>}
+                        <div className='border border-white w-full my-2'></div>
+                        <div className='text-center'>{totalCreditAmount - totalDebitAmount}</div>
+                    </div>
+
                     <div className='border-2 border-white p-2.5'>
+                        <div className='text-center'>
+                            Total Debit Amount
+                        </div>
+                        <div className='border border-white w-full my-2'></div>
+                        <div className='text-center'>{totalDebitAmount}</div>
+                    </div>
+
+                    <div className='border-2 border-white p-2.5 ms-5'>
+                        <div className='text-center'>
+                            Total Credit Amount
+                        </div>
+                        <div className='border border-white w-full my-2'></div>
+                        <div className='text-center'>{totalCreditAmount}</div>
+                    </div>
+
+                    <div className='border-2 border-white p-2.5 ms-5'>
                         <div className='text-center'>
                             Debit Amount
                         </div>
-                        <div className='border border-white w-[110px] my-2'></div>
+                        <div className='border border-white w-full my-2'></div>
                         <div className='text-center'>{debitAmount}</div>
                     </div>
 
@@ -213,13 +240,13 @@ export default function DataPrint({ apiCall, userData, deleteApiCall }: { apiCal
                         <div className='text-center'>
                             Credit Amount
                         </div>
-                        <div className='border border-white w-[110px] my-2'></div>
+                        <div className='border border-white w-full my-2'></div>
                         <div className='text-center'>{creditAmount}</div>
                     </div>
 
                     <div className='border-2 border-white p-2.5 ms-5 me-5'>
                         {debitAmount <= creditAmount ? <div className='text-center text-green-700 font-semibold'>You are in Plus</div> : <div className='text-center text-red-700 font-semibold'>You are in Minus</div>}
-                        <div className='border border-white w-[110px] my-2'></div>
+                        <div className='border border-white w-full my-2'></div>
                         <div className='text-center'>{profitLossCalculate}</div>
                     </div>
                 </div>
