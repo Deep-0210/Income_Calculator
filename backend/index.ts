@@ -22,7 +22,7 @@ const requestLogs = async (req: Request, res:Response, next: NextFunction) => {
 
 
 mongoose.connect(`${process.env.MONGO_CONNECT_URL}/incomeManagement`).then(() => console.log("Database Connected.....")).catch((err) => console.log(err));
-app.use(requestLogs);
+// app.use(requestLogs);
 app.use('/', route)
 
 app.listen(3010, () => {
