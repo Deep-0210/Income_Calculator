@@ -28,29 +28,48 @@ export function matchesOtp(email: string, otp: string, expectedHash: string): bo
 }
 
 export function canSendOtp(): boolean {
-    return Boolean(config.smtpUrl && config.emailFrom);
+    return Boolean(config.emailFrom && (config.smtpUrl || config.gmailAppPassword));
 }
 
-export async function sendOtp(email: string, otp: string): Promise<void> {
-    if (!config.smtpUrl || !config.emailFrom) throw new Error('SMTP is not configured');
-    const url = new URL(config.smtpUrl);
-    if (!['smtp:', 'smtps:'].includes(url.protocol)) throw new Error('Invalid SMTP protocol');
-    const transport = nodemailer.createTransport({
-        host: url.hostname,
-        port: Number(url.port || (url.protocol === 'smtps:' ? 465 : 587)),
-        secure: url.protocol === 'smtps:',
+export function createOtpTransport() {
+    if (!config.emailFrom) throw new Error('SMTP is not configured');
+    const transportOptions = {
         requireTLS: true,
-        auth: url.username ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } : undefined,
         connectionTimeout: 10_000,
         greetingTimeout: 10_000,
         socketTimeout: 15_000,
         disableFileAccess: true,
         disableUrlAccess: true,
+    };
+
+    if (!config.smtpUrl) {
+        if (!config.gmailAppPassword) throw new Error('Gmail app password is not configured');
+        return nodemailer.createTransport({
+            ...transportOptions,
+            host: 'smtp.gmail.com',
+            port: 465,
+            secure: true,
+            auth: { user: config.emailFrom, pass: config.gmailAppPassword },
+        });
+    }
+
+    const url = new URL(config.smtpUrl);
+    if (!['smtp:', 'smtps:'].includes(url.protocol)) throw new Error('Invalid SMTP protocol');
+    return nodemailer.createTransport({
+        ...transportOptions,
+        host: url.hostname,
+        port: Number(url.port || (url.protocol === 'smtps:' ? 465 : 587)),
+        secure: url.protocol === 'smtps:',
+        auth: url.username ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } : undefined,
     });
+}
+
+export async function sendOtp(email: string, otp: string): Promise<void> {
+    const transport = createOtpTransport();
     await transport.sendMail({
         from: config.emailFrom,
         to: email,
-        subject: 'Your Income Calculator registration code',
+        subject: config.emailSubject,
         text: `Your registration code is ${otp}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
     });
 }

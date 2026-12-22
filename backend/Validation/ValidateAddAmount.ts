@@ -3,11 +3,23 @@ import Joi from 'joi';
 export interface AmountInput {
     amount: number;
     amountType: 'Debit' | 'Credit';
+    bankId?: string | null;
     description: string;
     amountDate: string;
 }
 
-interface Pagination { pageNo: number; rowPerPage: number; month: number; year: number }
+interface TransactionQuery {
+    page: number;
+    limit: number;
+    month?: number;
+    year?: number;
+    from?: string;
+    to?: string;
+    period?: 'all';
+    bankId?: string;
+    amountType?: 'Debit' | 'Credit';
+    search?: string;
+}
 
 const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value: string, helpers) => {
     const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -15,7 +27,9 @@ const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value: string, 
         return helpers.error('date.invalid');
     }
     return value;
-}).required().messages({ 'date.invalid': 'Amount date must be a valid calendar date' });
+}).messages({ 'date.invalid': 'Enter a valid calendar date' });
+
+const objectId = Joi.string().hex().length(24);
 
 const amountFields = {
     amount: Joi.number().positive().max(1_000_000_000).custom((value: number, helpers) => {
@@ -23,18 +37,26 @@ const amountFields = {
         return value;
     }).required().messages({ 'amount.precision': 'Amount must contain at most two decimal places' }),
     amountType: Joi.string().valid('Debit', 'Credit').required(),
+    bankId: objectId.allow(null),
     description: Joi.string().trim().max(500).allow('').default(''),
-    amountDate: date,
+    amountDate: date.required(),
 };
-const id = Joi.string().hex().length(24).required();
 
-export const validateAddAmount = (data: unknown) => Joi.object<AmountInput>(amountFields).required().validate(data);
-export const validateUpdateAmount = (data: unknown) => Joi.object<AmountInput & { id: string }>({ ...amountFields, id }).required().validate(data);
-export const validateAmountId = (data: unknown) => id.validate(data);
+export const validateAmount = (data: unknown) => Joi.object<AmountInput>(amountFields).required().validate(data);
+export const validateAmountId = (data: unknown) => objectId.required().validate(data);
 
-export const validatePagination = (data: unknown) => Joi.object<Pagination>({
-    pageNo: Joi.number().integer().min(1).max(1_000_000).required(),
-    rowPerPage: Joi.number().integer().min(1).max(100).required(),
-    month: Joi.number().integer().min(1).max(12).required(),
-    year: Joi.number().integer().min(1900).max(9999).required(),
-}).required().validate(data);
+export const validatePagination = (data: unknown) => Joi.object<TransactionQuery>({
+    page: Joi.number().integer().min(1).max(1_000_000).required(),
+    limit: Joi.number().integer().min(1).max(100).required(),
+    month: Joi.number().integer().min(1).max(12),
+    year: Joi.number().integer().min(1900).max(9999),
+    from: date,
+    to: date,
+    period: Joi.string().valid('all'),
+    bankId: Joi.alternatives().try(objectId, Joi.string().valid('none')),
+    amountType: Joi.string().valid('Debit', 'Credit'),
+    search: Joi.string().trim().max(100).allow(''),
+}).and('month', 'year').and('from', 'to').xor('month', 'from', 'period').custom((value: TransactionQuery, helpers) => {
+    if (value.from && value.to && value.from > value.to) return helpers.error('date.range');
+    return value;
+}).messages({ 'date.range': 'Start date must be on or before the end date' }).required().validate(data);

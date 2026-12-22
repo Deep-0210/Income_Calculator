@@ -17,7 +17,7 @@ interface RequestOptions {
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const { method = 'GET', body, signal, authenticated = true } = options;
-    const response = await fetch(`${apiBase}/${path}`, {
+    const response = await fetch(`${apiBase}/api/v1/${path}`, {
         method,
         credentials: 'include',
         redirect: 'error',

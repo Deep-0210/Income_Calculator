@@ -7,7 +7,7 @@ import { validateSignUpUser } from '../Validation/SignUpValidation';
 
 const registrationMessage = 'If this email can be registered, a code has been sent.';
 
-export async function checkUser(req: Request, res: Response): Promise<void> {
+export async function startRegistration(req: Request, res: Response): Promise<void> {
     const { error, value } = validateSignUpUser(req.body);
     if (error) {
         res.status(400).json({ Message: error.details[0].message });
@@ -18,7 +18,7 @@ export async function checkUser(req: Request, res: Response): Promise<void> {
         return;
     }
 
-    const { email, password } = value;
+    const { name, email, password } = value;
     const registrationToken = generateRegistrationToken();
     const registrationHash = hashRegistrationToken(registrationToken);
     const passwordHash = await bcrypt.hash(password, 12);
@@ -34,7 +34,7 @@ export async function checkUser(req: Request, res: Response): Promise<void> {
     try {
         await userOtpModel.findOneAndUpdate(
             { email, $or: [{ updatedAt: { $lte: new Date(now.getTime() - OTP_RESEND_MS) } }, { updatedAt: { $exists: false } }] },
-            { $set: { email, otpHash, registrationHash, passwordHash, attempts: 0, expiresAt: new Date(now.getTime() + OTP_LIFETIME_MS) }, $unset: { otp: '' } },
+            { $set: { name, email, otpHash, registrationHash, passwordHash, attempts: 0, expiresAt: new Date(now.getTime() + OTP_LIFETIME_MS) }, $unset: { otp: '' } },
             { upsert: true, returnDocument: 'after', strict: false, collation: emailCollation, runValidators: true },
         );
     } catch (error) {

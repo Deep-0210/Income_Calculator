@@ -40,6 +40,10 @@ if (!Number.isInteger(trustProxy) || trustProxy < 0) {
     throw new Error('TRUST_PROXY_HOPS must be a non-negative integer.');
 }
 
+const smtpUrl = process.env.SMTP_URL?.trim();
+// Gmail uses the authenticated mailbox as its sender address.
+const emailFrom = smtpUrl ? process.env.EMAIL_FROM?.trim() : process.env.Mail_Email?.trim();
+
 export const config = {
     jwtSecret,
     mongoUrl,
@@ -48,7 +52,9 @@ export const config = {
     frontendOrigins,
     sameSite: sameSite as 'lax' | 'strict' | 'none',
     trustProxy,
-    smtpUrl: process.env.SMTP_URL,
-    emailFrom: process.env.EMAIL_FROM,
+    smtpUrl,
+    emailFrom,
+    gmailAppPassword: process.env.Mail_Secret?.replace(/\s/g, ''),
+    emailSubject: process.env.Mail_Subject?.trim() || 'Income Calculator | Your verification code',
     adminEmail: process.env.ADMIN_EMAIL?.trim().toLowerCase(),
 };

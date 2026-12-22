@@ -7,7 +7,7 @@ import { validateOtp } from '../Validation/SignUpValidation';
 
 const invalidOtp = 'Invalid or expired registration code. Request a new code and try again.';
 
-export async function checkUserOtp(req: Request, res: Response): Promise<void> {
+export async function verifyRegistration(req: Request, res: Response): Promise<void> {
     const { error, value } = validateOtp(req.body);
     if (error) {
         res.status(400).json({ Message: error.details[0].message });
@@ -39,9 +39,9 @@ export async function checkUserOtp(req: Request, res: Response): Promise<void> {
     }
 
     try {
-        const user = await userRegisterModel.create({ email, password: challenge.passwordHash });
+        const user = await userRegisterModel.create({ name: challenge.name ?? '', email, password: challenge.passwordHash });
         await setSession(req, res, user._id.toString());
-        res.status(201).json({ Message: 'Success' });
+        res.status(201).json({ Message: 'Success', user: { name: user.name ?? '', email: user.email } });
     } catch (error) {
         if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
             res.status(400).json({ Message: invalidOtp });

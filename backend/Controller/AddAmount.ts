@@ -1,7 +1,9 @@
 import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { userAmountModel } from '../Models/Amount';
-import { AmountInput, validateAddAmount, validateAmountId, validatePagination, validateUpdateAmount } from '../Validation/ValidateAddAmount';
+import { bankModel } from '../Models/Bank';
+import { AmountInput, validateAmount, validateAmountId, validatePagination } from '../Validation/ValidateAddAmount';
+import { linkLegacyBanks } from './Bank';
 
 function amountFields(value: AmountInput) {
     return {
@@ -14,46 +16,72 @@ function amountFields(value: AmountInput) {
     };
 }
 
-export async function addAmount(req: Request, res: Response): Promise<void> {
-    const { error, value } = validateAddAmount(req.body);
+async function resolveBank(bankId: AmountInput['bankId'], user: Types.ObjectId) {
+    if (bankId === undefined) return {};
+    if (bankId === null) return { bankId: null, bankName: '' };
+    const bank = await bankModel.findOne({ _id: bankId, user }).select('name').lean();
+    return bank ? { bankId: bank._id, bankName: bank.name } : null;
+}
+
+export async function createTransaction(req: Request, res: Response): Promise<void> {
+    const { error, value } = validateAmount(req.body);
     if (error) {
         res.status(400).json({ Message: error.details[0].message });
         return;
     }
-    await userAmountModel.create({ user: res.locals.userId, ...amountFields(value) });
+    const bank = await resolveBank(value.bankId ?? null, res.locals.userId);
+    if (!bank) {
+        res.status(400).json({ Message: 'Select a bank from your saved banks.' });
+        return;
+    }
+    await userAmountModel.create({ user: res.locals.userId, ...amountFields(value), ...bank });
     res.status(201).json({ Message: 'Data Added Successfully' });
 }
 
-export async function getAddedData(req: Request, res: Response): Promise<void> {
-    let query: unknown;
-    try {
-        if (typeof req.query.pageNo !== 'string') throw new Error('Invalid pagination');
-        query = JSON.parse(req.query.pageNo);
-    } catch {
-        res.status(400).json({ Message: 'Invalid pagination parameters.' });
-        return;
-    }
-    const { error, value } = validatePagination(query);
+export async function listTransactions(req: Request, res: Response): Promise<void> {
+    const { error, value } = validatePagination(req.query);
     if (error) {
         res.status(400).json({ Message: error.details[0].message });
         return;
     }
 
     const user: Types.ObjectId = res.locals.userId;
-    const { pageNo, rowPerPage, month, year } = value;
-    const monthFilter = { user, amountDateMonth: month, amountDateYear: year };
+    await linkLegacyBanks(user);
+    const { page, limit, month, year, from, to, bankId, amountType, search } = value;
+    let selectedBankId: Types.ObjectId | null | undefined;
+    if (bankId === 'none') selectedBankId = null;
+    else if (bankId) {
+        const bank = await bankModel.findOne({ _id: bankId, user }).select('_id').lean();
+        if (!bank) {
+            res.status(400).json({ Message: 'Select a bank from your saved banks.' });
+            return;
+        }
+        selectedBankId = bank._id;
+    }
+
+    const baseFilter = {
+        user,
+        amountType: amountType ?? { $in: ['Debit', 'Credit'] as const },
+        ...(selectedBankId !== undefined ? { bankId: selectedBankId } : {}),
+        ...(search ? { description: new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i') } : {}),
+    };
+    const periodFilter = from && to ? { date: { $gte: from, $lte: to } }
+        : month !== undefined && year !== undefined ? { amountDateMonth: month, amountDateYear: year } : {};
+    const periodCondition = from && to ? { $and: [{ $gte: ['$date', from] }, { $lte: ['$date', to] }] }
+        : month !== undefined && year !== undefined ? { $and: [{ $eq: ['$amountDateMonth', month] }, { $eq: ['$amountDateYear', year] }] } : true;
+    const filter = { ...baseFilter, ...periodFilter };
     const [entries, count, totals] = await Promise.all([
-        userAmountModel.find(monthFilter).select('amount amountType description date').sort({ date: -1, _id: -1 })
-            .skip((pageNo - 1) * rowPerPage).limit(rowPerPage).lean(),
-        userAmountModel.countDocuments(monthFilter),
+        userAmountModel.find(filter).select('amount amountType bankId bankName description date').sort({ date: -1, _id: -1 })
+            .skip((page - 1) * limit).limit(limit).lean(),
+        userAmountModel.countDocuments(filter),
         userAmountModel.aggregate<{
             _id: 'Debit' | 'Credit'; total: number; monthly: number;
         }>([
-            { $match: { user, amountType: { $in: ['Debit', 'Credit'] } } },
+            { $match: baseFilter },
             { $group: {
                 _id: '$amountType',
                 total: { $sum: { $toDecimal: '$amount' } },
-                monthly: { $sum: { $cond: [{ $and: [{ $eq: ['$amountDateMonth', month] }, { $eq: ['$amountDateYear', year] }] }, { $toDecimal: '$amount' }, 0] } },
+                monthly: { $sum: { $cond: [periodCondition, { $toDecimal: '$amount' }, 0] } },
             } },
             { $project: { total: { $toDouble: { $round: ['$total', 2] } }, monthly: { $toDouble: { $round: ['$monthly', 2] } } } },
         ]),
@@ -64,21 +92,32 @@ export async function getAddedData(req: Request, res: Response): Promise<void> {
         DebitData: [{ totalDebitAmount: debit?.monthly ?? 0 }],
         CreditData: [{ totalCreditAmount: credit?.monthly ?? 0 }],
         UserAllDAta: entries,
-        length: Math.ceil(count / rowPerPage),
+        length: Math.ceil(count / limit),
+        totalCount: count,
         userTotalDebit: [{ totalDebitAmount: debit?.total ?? 0 }],
         userTotalCredit: [{ totalCreditAmount: credit?.total ?? 0 }],
     });
 }
 
-export async function updateUserData(req: Request, res: Response): Promise<void> {
-    const { error, value } = validateUpdateAmount(req.body);
+export async function updateTransaction(req: Request, res: Response): Promise<void> {
+    const { error: idError, value: id } = validateAmountId(req.params.id);
+    if (idError) {
+        res.status(400).json({ Message: 'Invalid record ID.' });
+        return;
+    }
+    const { error, value } = validateAmount(req.body);
     if (error) {
         res.status(400).json({ Message: error.details[0].message });
         return;
     }
+    const bank = await resolveBank(value.bankId, res.locals.userId);
+    if (!bank) {
+        res.status(400).json({ Message: 'Select a bank from your saved banks.' });
+        return;
+    }
     const result = await userAmountModel.updateOne(
-        { _id: value.id, user: res.locals.userId },
-        { $set: amountFields(value) },
+        { _id: id, user: res.locals.userId },
+        { $set: { ...amountFields(value), ...bank } },
         { runValidators: true },
     );
     if (result.matchedCount === 0) {
@@ -88,8 +127,8 @@ export async function updateUserData(req: Request, res: Response): Promise<void>
     res.json({ Message: 'Data Updated Successfully' });
 }
 
-export async function deleteUserData(req: Request, res: Response): Promise<void> {
-    const { error, value } = validateAmountId(req.query.id);
+export async function deleteTransaction(req: Request, res: Response): Promise<void> {
+    const { error, value } = validateAmountId(req.params.id);
     if (error) {
         res.status(400).json({ Message: 'Invalid record ID.' });
         return;

@@ -4,6 +4,8 @@ const userAmount = new mongoose.Schema({
     user: { type: Schema.Types.ObjectId, ref: 'registerUser', required: true },
     amount: { type: Number, required: true, min: 0.01, max: 1_000_000_000 },
     amountType: { type: String, required: true, enum: ['Debit', 'Credit'] },
+    bankId: { type: Schema.Types.ObjectId, ref: 'bank', default: null },
+    bankName: { type: String, trim: true, maxlength: 100, default: '' },
     description: { type: String, maxlength: 500, default: '' },
     date: { type: String, required: true },
     amountDateMonth: { type: Number, required: true, min: 1, max: 12 },
@@ -11,5 +13,7 @@ const userAmount = new mongoose.Schema({
 }, { timestamps: true });
 
 userAmount.index({ user: 1, amountDateYear: 1, amountDateMonth: 1, date: -1, _id: -1 });
+userAmount.index({ user: 1, date: -1, _id: -1 });
+userAmount.index({ user: 1, bankId: 1, date: -1, _id: -1 });
 
 export const userAmountModel = mongoose.model('userAmount', userAmount);
