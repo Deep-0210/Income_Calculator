@@ -1,15 +1,15 @@
-import mongoose, { Schema } from "mongoose";
+import mongoose, { Schema } from 'mongoose';
 
 const userAmount = new mongoose.Schema({
-    user: { type: Schema.Types.ObjectId, ref: 'registerUser' },
-    amount: { type: Number, required: true },
-    amountType: { type: String, required: true },
-    description: { type: String },
+    user: { type: Schema.Types.ObjectId, ref: 'registerUser', required: true },
+    amount: { type: Number, required: true, min: 0.01, max: 1_000_000_000 },
+    amountType: { type: String, required: true, enum: ['Debit', 'Credit'] },
+    description: { type: String, maxlength: 500, default: '' },
     date: { type: String, required: true },
-    amountDateMonth: { type: Number, require: true },
-    amountDateYear: { type: Number, require: true }
-},
-    { timestamps: true }
-);
+    amountDateMonth: { type: Number, required: true, min: 1, max: 12 },
+    amountDateYear: { type: Number, required: true, min: 1900, max: 9999 },
+}, { timestamps: true });
+
+userAmount.index({ user: 1, amountDateYear: 1, amountDateMonth: 1, date: -1, _id: -1 });
 
 export const userAmountModel = mongoose.model('userAmount', userAmount);

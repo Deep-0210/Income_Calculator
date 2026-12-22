@@ -1,137 +1,103 @@
-import { Request, Response } from "express";
-import { validateAddAmount } from "../Validation/ValidateAddAmount";
-import { userRegisterModel } from "../Models/UserRegister";
-import { userAmountModel } from "../Models/Amount";
-import mongoose from "mongoose";
+import { Request, Response } from 'express';
+import { Types } from 'mongoose';
+import { userAmountModel } from '../Models/Amount';
+import { AmountInput, validateAddAmount, validateAmountId, validatePagination, validateUpdateAmount } from '../Validation/ValidateAddAmount';
 
-export const addAmount = async (req: Request, res: Response) => {
-    const session = await mongoose.startSession();
-    session.startTransaction();
-    try {
+function amountFields(value: AmountInput) {
+    return {
+        amount: value.amount,
+        amountType: value.amountType,
+        description: value.description,
+        date: value.amountDate,
+        amountDateMonth: Number(value.amountDate.slice(5, 7)),
+        amountDateYear: Number(value.amountDate.slice(0, 4)),
+    };
+}
 
-        const userData = await userRegisterModel.findOne({ "email": req.body.email }).session(session);
-
-        if (userData) {
-            const validateAmount = await validateAddAmount({ amount: req.body.amount, amountType: req.body.amountType, description: req.body.description, amountDate: req.body.amountDate });
-
-            if (validateAmount.error) {
-                await session.abortTransaction();
-                session.endSession();
-                res.status(400).json({ "Message": validateAmount.error.details[0].message });
-            }
-            
-            const newAddAmount = {
-                user: userData._id,
-                amount: req.body.amount,
-                amountType: req.body.amountType,
-                description: req.body.description,
-                date: req.body.amountDate,
-                amountDateMonth: new Date(req.body.amountDate).getMonth() + 1,
-                amountDateYear: new Date(req.body.amountDate).getFullYear()
-            };
-
-            const addNewAmount = new userAmountModel(newAddAmount);
-            await addNewAmount.save({ session });
-
-            await session.commitTransaction();
-            session.endSession();
-
-            res.status(200).json({ "Message": "Data Added Successfully" });
-        }
-        else {
-            await session.abortTransaction();
-            session.endSession();
-            res.status(404).json({ "Message": "User not found" });
-        }
-    } catch (error) {
-        await session.abortTransaction();
-        session.endSession();
-        res.status(500).json({ "Message": "Something Went Wrong" });
+export async function addAmount(req: Request, res: Response): Promise<void> {
+    const { error, value } = validateAddAmount(req.body);
+    if (error) {
+        res.status(400).json({ Message: error.details[0].message });
+        return;
     }
-};
+    await userAmountModel.create({ user: res.locals.userId, ...amountFields(value) });
+    res.status(201).json({ Message: 'Data Added Successfully' });
+}
 
-export const getAddedData = async (req: Request, res: Response) => {
+export async function getAddedData(req: Request, res: Response): Promise<void> {
+    let query: unknown;
     try {
-
-        const data: any = JSON.parse(req.query.pageNo as string);
-
-        const userData = await userRegisterModel.findOne({ "email": req.body.email });
-
-        const userAddedData = await userAmountModel.find({ user: userData?._id, amountDateMonth: data.month, amountDateYear: data.year }).sort({ "date": 1 });
-
-        const userTotalDebit = await userAmountModel.aggregate([
-            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountType": "Debit" } },
-            { $group: { _id: null, totalDebitAmount: { $sum: "$amount" } } }
-        ]);
-
-        const userTotalCredit = await userAmountModel.aggregate([
-            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountType": "Credit" } },
-            { $group: { _id: null, totalCreditAmount: { $sum: "$amount" } } }
-        ]);
-
-        const debitData = await userAmountModel.aggregate([
-            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": data.month, "amountDateYear": data.year, "amountType": "Debit" } },
-            { $group: { _id: null, totalDebitAmount: { $sum: "$amount" } } }
-        ]);
-
-        const creditData = await userAmountModel.aggregate([
-            { $match: { "user": new mongoose.Types.ObjectId(userData?._id), "amountDateMonth": data.month, "amountDateYear": data.year, "amountType": "Credit" } },
-            { $group: { _id: null, totalCreditAmount: { $sum: "$amount" } } }
-        ]);
-
-        const startIndex = (parseInt(data.pageNo as string) - 1) * data.rowPerPage;
-        const endIndex = startIndex + data.rowPerPage;
-
-        const sendData = userAddedData.slice(startIndex, endIndex);
-
-        res.status(200).json({ DebitData: debitData, CreditData: creditData, UserAllDAta: sendData, length: Math.ceil((userAddedData.length) / data.rowPerPage), userTotalDebit: userTotalDebit, userTotalCredit: userTotalCredit })
-    } catch (error) {
-        res.status(500).json({ "Message": "Something Went Wrong" });
+        if (typeof req.query.pageNo !== 'string') throw new Error('Invalid pagination');
+        query = JSON.parse(req.query.pageNo);
+    } catch {
+        res.status(400).json({ Message: 'Invalid pagination parameters.' });
+        return;
     }
-};
-
-// Function to edit user data
-export const updateUserData = async (req: Request, res: Response) => {
-    try {
-        const userData = await userRegisterModel.findOne({ "email": req.body.email });
-
-        if (userData) {
-            const validateAmount = await validateAddAmount({ amount: req.body.amount, amountType: req.body.amountType, description: req.body.description, amountDate: req.body.amountDate });
-
-            if (validateAmount.error) {
-                res.status(400).json({ "Message": validateAmount.error.details[0].message });
-            }
-            else {
-                userAmountModel.findByIdAndUpdate(req.body.id, {
-                    amount: req.body.amount,
-                    amountType: req.body.amountType,
-                    description: req.body.description,
-                    date: req.body.amountDate,
-                    amountDateMonth: new Date(req.body.amountDate).getMonth() + 1,
-                    amountDateYear: new Date(req.body.amountDate).getFullYear()
-                }, { new: true }).then(() => res.status(200).json({ "Message": "Data Updated Successfully" })).catch((err) => res.status(500).json({ "Message": "Something Went Wrong" }));
-            }
-        }
-        else {
-            res.status(400).json({ "Message": "Something Went Wrong" })
-        }
-    } catch (error) {
-        res.status(500).json({ "Message": "Something Went Wrong" });
+    const { error, value } = validatePagination(query);
+    if (error) {
+        res.status(400).json({ Message: error.details[0].message });
+        return;
     }
-};
 
-// Function to delete record from db
-export const deleteUSerData = async (req: Request, res: Response) => {
-    try {
-        const userData = await userRegisterModel.findOne({ "email": req.body.email });
+    const user: Types.ObjectId = res.locals.userId;
+    const { pageNo, rowPerPage, month, year } = value;
+    const monthFilter = { user, amountDateMonth: month, amountDateYear: year };
+    const [entries, count, totals] = await Promise.all([
+        userAmountModel.find(monthFilter).select('amount amountType description date').sort({ date: -1, _id: -1 })
+            .skip((pageNo - 1) * rowPerPage).limit(rowPerPage).lean(),
+        userAmountModel.countDocuments(monthFilter),
+        userAmountModel.aggregate<{
+            _id: 'Debit' | 'Credit'; total: number; monthly: number;
+        }>([
+            { $match: { user, amountType: { $in: ['Debit', 'Credit'] } } },
+            { $group: {
+                _id: '$amountType',
+                total: { $sum: { $toDecimal: '$amount' } },
+                monthly: { $sum: { $cond: [{ $and: [{ $eq: ['$amountDateMonth', month] }, { $eq: ['$amountDateYear', year] }] }, { $toDecimal: '$amount' }, 0] } },
+            } },
+            { $project: { total: { $toDouble: { $round: ['$total', 2] } }, monthly: { $toDouble: { $round: ['$monthly', 2] } } } },
+        ]),
+    ]);
+    const debit = totals.find(total => total._id === 'Debit');
+    const credit = totals.find(total => total._id === 'Credit');
+    res.json({
+        DebitData: [{ totalDebitAmount: debit?.monthly ?? 0 }],
+        CreditData: [{ totalCreditAmount: credit?.monthly ?? 0 }],
+        UserAllDAta: entries,
+        length: Math.ceil(count / rowPerPage),
+        userTotalDebit: [{ totalDebitAmount: debit?.total ?? 0 }],
+        userTotalCredit: [{ totalCreditAmount: credit?.total ?? 0 }],
+    });
+}
 
-        if (userData) {
-            userAmountModel.findByIdAndDelete(req.query.id).then(() => res.status(200).json({ "Message": "Data Deleted Successfully" })).catch((err) => res.status(500).json({ "Message": "Something Went Wrong" }));
-        }
-        else {
-            res.status(400).json({ "Message": "Something Went Wrong" });
-        }
-    } catch (error) {
-        res.status(500).json({ "Message": "Something Went Wrong" });
+export async function updateUserData(req: Request, res: Response): Promise<void> {
+    const { error, value } = validateUpdateAmount(req.body);
+    if (error) {
+        res.status(400).json({ Message: error.details[0].message });
+        return;
     }
+    const result = await userAmountModel.updateOne(
+        { _id: value.id, user: res.locals.userId },
+        { $set: amountFields(value) },
+        { runValidators: true },
+    );
+    if (result.matchedCount === 0) {
+        res.status(404).json({ Message: 'Record not found.' });
+        return;
+    }
+    res.json({ Message: 'Data Updated Successfully' });
+}
+
+export async function deleteUserData(req: Request, res: Response): Promise<void> {
+    const { error, value } = validateAmountId(req.query.id);
+    if (error) {
+        res.status(400).json({ Message: 'Invalid record ID.' });
+        return;
+    }
+    const result = await userAmountModel.deleteOne({ _id: value, user: res.locals.userId });
+    if (result.deletedCount === 0) {
+        res.status(404).json({ Message: 'Record not found.' });
+        return;
+    }
+    res.json({ Message: 'Data Deleted Successfully' });
 }

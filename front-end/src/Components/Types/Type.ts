@@ -1,28 +1,37 @@
-// Interface of log-In and sign-up data
-export interface Data {
-    userEmail: string,
-    userPassword: string
-};
+export interface Credentials {
+    email: string;
+    password: string;
+}
 
-// Interface for addAmount type
-export interface AddAmount {
-    userAmount: string,
-    amountType: string,
-    description: string,
-    spentDate: string
-};
+export interface PendingRegistration {
+    email: string;
+    registrationToken: string;
+}
 
-// Interface for edit data
-export interface EditData {
-    amount: number,
-    amountDateMonth: number,
-    amountDateYear: number,
-    amountType: string,
-    date: string,
-    description: string
-    user: string,
-    createdAt: string,
-    updatedAt: string,
-    __v: number,
-    _id: string
-};
+export interface AmountFormValues {
+    userAmount: string;
+    amountType: string;
+    description: string;
+    spentDate: string;
+}
+
+export interface AmountEntry {
+    _id: string;
+    amount: number;
+    amountType: 'Debit' | 'Credit';
+    date: string;
+    description?: string;
+}
+
+export interface AmountResponse {
+    DebitData: { totalDebitAmount: number }[];
+    CreditData: { totalCreditAmount: number }[];
+    UserAllDAta: AmountEntry[];
+    length: number;
+    userTotalDebit: { totalDebitAmount: number }[];
+    userTotalCredit: { totalCreditAmount: number }[];
+}
+
+export interface MessageResponse {
+    Message: string;
+}

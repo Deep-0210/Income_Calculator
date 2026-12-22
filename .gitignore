@@ -128,3 +128,8 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# Application runtime logs and private environment overrides
+backend/logs.txt
+.env.*
+!.env.example

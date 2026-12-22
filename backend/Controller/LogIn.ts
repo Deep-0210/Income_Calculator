@@ -1,37 +1,27 @@
-import { Request, Response } from "express";
-import { userRegisterModel } from '../Models/UserRegister';
-import { validateSignUpUser } from '../Validation/SignUpValidation';
-import bcrypt from 'bcrypt'
-import dotenv from 'dotenv'
-import jwt from 'jsonwebtoken'
-dotenv.config()
+import bcrypt from 'bcrypt';
+import { Request, Response } from 'express';
+import { emailCollation, userRegisterModel } from '../Models/UserRegister';
+import { setSession } from '../Security/session';
+import { validateLogin } from '../Validation/SignUpValidation';
 
-export const userLogIn = async (req: Request, res: Response) => {
-    try {
-        const userData = await userRegisterModel.findOne({ "email": req.body.email }).exec();
+// A valid bcrypt hash keeps unknown-user login attempts on a similar code path.
+const dummyHash = bcrypt.hashSync('unused-login-placeholder', 12);
 
-        if (userData) {
-            const validateCredentials = await validateSignUpUser(req.body);
-
-            if (validateCredentials.error) {
-                res.status(400).json({ "Message": validateCredentials.error.details[0].message });
-            }
-            else {
-                const validateCredentials = await bcrypt.compare(req.body.password, userData.password);
-
-                if (validateCredentials) {
-                    const token = await jwt.sign({ "email": userData.email }, `${process.env.JWT_ENCRYPT}`);
-                    res.status(200).json({ "Message": "Success", "token": token });
-                }
-                else {
-                    res.status(200).json({ "Message": "Please check your email or password" });
-                }
-            }
-        }
-        else {
-            res.status(200).json({ "Message": "User Not Exist" });
-        }
-    } catch (error) {
-        res.status(500).json({ "Message": "Something Went Wrong" });
+export async function userLogIn(req: Request, res: Response): Promise<void> {
+    const { error, value } = validateLogin(req.body);
+    if (error) {
+        res.status(400).json({ Message: error.details[0].message });
+        return;
     }
+
+    const user = await userRegisterModel.findOne({ email: value.email }).collation(emailCollation).select('+password');
+    const validPassword = await bcrypt.compare(value.password, user?.password ?? dummyHash);
+    // Existing accounts used cost-10 bcrypt hashes before the password byte limit was enforced.
+    const legacyLongPassword = user && validPassword && bcrypt.getRounds(user.password) === 10;
+    if (!user || !validPassword || (Buffer.byteLength(value.password, 'utf8') > 72 && !legacyLongPassword)) {
+        res.status(401).json({ Message: 'Invalid email or password.' });
+        return;
+    }
+    await setSession(req, res, user._id.toString());
+    res.json({ Message: 'Success' });
 }

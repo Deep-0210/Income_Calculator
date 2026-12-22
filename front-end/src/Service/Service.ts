@@ -1,65 +1,43 @@
-import axios from 'axios';
+const configuredApi = import.meta.env.VITE_API_BASE_URL ?? import.meta.env.REACT_APP_API;
+const apiBase = (configuredApi || (import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:3010` : '')).replace(/\/+$/, '');
 
-// Function to call post API 
-export const postRequest = async (URL: string, data: string) => {
-    try {
-        const val = await axios.post(`${process.env.REACT_APP_API}/${URL}`, data, {
-            headers: {
-                token: localStorage.getItem("token"),
-                "Content-Type": "application/json"
-            }
-        });
-
-        return val.data;
-    } catch (error) {
-        console.log(error)
+export class ApiError extends Error {
+    constructor(message: string, public readonly status: number) {
+        super(message);
+        this.name = 'ApiError';
     }
-};
+}
 
-// Function to call get API
-export const getRequest = async (URL: string) => {
-    try {
-        const val = await axios.get(`${process.env.REACT_APP_API}/${URL}`, {
-            headers: {
-                "token": localStorage.getItem("token"),
-                "Content-Type": "application/json"
-            }
-        });
+interface RequestOptions {
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    body?: object;
+    signal?: AbortSignal;
+    authenticated?: boolean;
+}
 
-        return val.data;
-    } catch (error) {
-        console.log(error);
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+    const { method = 'GET', body, signal, authenticated = true } = options;
+    const response = await fetch(`${apiBase}/${path}`, {
+        method,
+        credentials: 'include',
+        redirect: 'error',
+        cache: 'no-store',
+        headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+        if (response.status === 401 && authenticated) {
+            window.dispatchEvent(new Event('session-expired'));
+        }
+        const message = typeof data?.Message === 'string' ? data.Message : 'The request could not be completed.';
+        throw new ApiError(message, response.status);
     }
-};
+    if (data === null) throw new ApiError('The server returned an invalid response.', response.status);
+    return data as T;
+}
 
-// Function to call put API
-export const putRequest = async (URL: string, data: string) => {
-    try {
-        const val = await axios.put(`${process.env.REACT_APP_API}/${URL}`, data, {
-            headers: {
-                "token": localStorage.getItem("token"),
-                "Content-Type": "application/json"
-            }
-        })
-
-        return val.data;
-    } catch (error) {
-        console.log(error);
-    }
-};
-
-// Function to call delete API
-export const deleteRequest = async (URL: string) => {
-    try {
-        const val = await axios.delete(`${process.env.REACT_APP_API}/${URL}`, {
-            headers: {
-                "token": localStorage.getItem("token"),
-                "Content-Type": "application/json"
-            }
-        })
-
-        return val.data;
-    } catch (error) {
-        console.log(error);
-    }
-} 
+export function errorMessage(error: unknown): string {
+    return error instanceof ApiError ? error.message : 'Unable to connect. Please try again.';
+}

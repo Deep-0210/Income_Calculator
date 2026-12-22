@@ -1,45 +1,52 @@
-import { Request, Response } from "express";
-import { userOtpModel } from '../Models/UserRegisterOtp'
-import { userRegisterModel } from '../Models/UserRegister';
-import bcrypt from 'bcrypt'
-import jwt from 'jsonwebtoken'
-import dotenv from 'dotenv'
-import { validateSignUpUser } from "../Validation/SignUpValidation";
-dotenv.config()
+import { Request, Response } from 'express';
+import { userOtpModel } from '../Models/UserRegisterOtp';
+import { emailCollation, userRegisterModel } from '../Models/UserRegister';
+import { matchesOtp, hashRegistrationToken, OTP_MAX_ATTEMPTS } from '../Security/otp';
+import { setSession } from '../Security/session';
+import { validateOtp } from '../Validation/SignUpValidation';
 
-export const checkUserOtp = async (req: Request, res: Response) => {
+const invalidOtp = 'Invalid or expired registration code. Request a new code and try again.';
+
+export async function checkUserOtp(req: Request, res: Response): Promise<void> {
+    const { error, value } = validateOtp(req.body);
+    if (error) {
+        res.status(400).json({ Message: error.details[0].message });
+        return;
+    }
+
+    const { email, otp, registrationToken } = value;
+    const registrationHash = hashRegistrationToken(registrationToken);
+    const challenge = await userOtpModel.findOneAndUpdate(
+        { email, registrationHash, expiresAt: { $gt: new Date() }, attempts: { $lt: OTP_MAX_ATTEMPTS } },
+        { $inc: { attempts: 1 } },
+        { returnDocument: 'after', timestamps: false, collation: emailCollation },
+    ).select('+otpHash +passwordHash');
+
+    if (!challenge || !matchesOtp(email, otp, challenge.otpHash)) {
+        res.status(400).json({ Message: invalidOtp });
+        return;
+    }
+
+    const consumed = await userOtpModel.findOneAndDelete({
+        _id: challenge._id,
+        otpHash: challenge.otpHash,
+        registrationHash,
+        expiresAt: { $gt: new Date() },
+    });
+    if (!consumed) {
+        res.status(400).json({ Message: invalidOtp });
+        return;
+    }
+
     try {
-        const getOtpData = await await userOtpModel.findOne({ "email": req.body.email }).exec();
-
-        if (getOtpData) {
-            if (req.body.otp === getOtpData.otp) {
-                const validateUserData = await validateSignUpUser({ email: req.body.email, password: req.body.password });
-
-                if (validateUserData.error) {
-                    res.status(400).json({ "Message": validateUserData.error.details[0].message });
-                }
-                else {
-                    req.body.password = await bcrypt.hash(req.body.password, 10);
-
-                    const newUser = {
-                        email: req.body.email,
-                        password: req.body.password
-                    };
-
-                    const token = await jwt.sign({ email: req.body.email }, `${process.env.JWT_ENCRYPT}`);
-
-                    const createNewUser = new userRegisterModel(newUser);
-                    createNewUser.save().then(() => res.status(200).json({ "Message": token })).catch((err) => res.status(500).json({ "Message": err }));
-                }
-            }
-            else {
-                res.status(200).json({ "Message": "Wrong OTP" });
-            }
-        }
-        else {
-            res.status(400).json({ "Message": "Something Went Wrong" });
-        }
+        const user = await userRegisterModel.create({ email, password: challenge.passwordHash });
+        await setSession(req, res, user._id.toString());
+        res.status(201).json({ Message: 'Success' });
     } catch (error) {
-        res.status(500).json({ "Message": "Something Went Wrong" });
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) {
+            res.status(400).json({ Message: invalidOtp });
+            return;
+        }
+        throw error;
     }
 }

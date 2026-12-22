@@ -1,10 +1,12 @@
-import mongoose from "mongoose";
+import mongoose from 'mongoose';
 
-const UserRegister = new mongoose.Schema({
-    email: { type: String, required: true },
-    password: { type: String, required: true }
-},
-    { timestamps: true }
-);
+export const emailCollation = { locale: 'en', strength: 2 };
 
-export const userRegisterModel = mongoose.model('registerUser', UserRegister);
+const userRegister = new mongoose.Schema({
+    email: { type: String, required: true, trim: true, lowercase: true },
+    password: { type: String, required: true, select: false },
+}, { timestamps: true });
+
+userRegister.index({ email: 1 }, { unique: true, collation: emailCollation });
+
+export const userRegisterModel = mongoose.model('registerUser', userRegister);

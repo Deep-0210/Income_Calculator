@@ -1,19 +1,18 @@
-import { NextFunction, Request, Response } from 'express'
-import jwt, { JwtPayload } from 'jsonwebtoken'
-import dotenv from 'dotenv'
-dotenv.config()
+import { NextFunction, Request, Response } from 'express';
+import { userRegisterModel } from '../Models/UserRegister';
+import { sessionModel } from '../Models/Session';
+import { clearSession, getSession } from '../Security/session';
 
-export const validateToken = async (req: Request, res: Response, next: NextFunction) => {
-    try {
-        const token = req.headers.token as string
-
-        const decodeToken = await jwt.verify(token, `${process.env.JWT_ENCRYPT}`) as JwtPayload;
-
-        if (decodeToken) {
-            req.body.email = decodeToken.email
-            next();
-        }
-    } catch (error) {
-        res.status(401).json({ "Message": "Unauthorized Access" });
+export async function validateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
+    const session = getSession(req);
+    const active = session && await sessionModel.exists({ _id: session.sessionId, user: session.userId, expiresAt: { $gt: new Date() } });
+    const user = active && session ? await userRegisterModel.findById(session.userId).select('email').lean() : null;
+    if (!user) {
+        clearSession(res);
+        res.status(401).json({ Message: 'Unauthorized Access' });
+        return;
     }
+    res.locals.userId = user._id;
+    res.locals.userEmail = user.email;
+    next();
 }

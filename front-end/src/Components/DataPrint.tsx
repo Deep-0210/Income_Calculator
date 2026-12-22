@@ -1,285 +1,131 @@
-import React, { useEffect, useState } from 'react'
-import { deleteRequest, getRequest } from '../Service/Service';
-import Table from '@mui/material/Table';
-import TableBody from '@mui/material/TableBody';
-import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
-import TableHead from '@mui/material/TableHead';
-import TableRow from '@mui/material/TableRow';
-import Paper from '@mui/material/Paper';
-import { EditData } from './Types/Type';
+import { useEffect, useState } from 'react';
+import { toast } from 'react-toastify';
+import { Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
+import { apiRequest, errorMessage } from '../Service/Service';
+import { AmountEntry, AmountResponse, MessageResponse } from './Types/Type';
 
-export default function DataPrint({ apiCall, userData, deleteApiCall }: { apiCall: number, userData: Function, deleteApiCall: Function }) {
+interface DataPrintProps {
+    refresh: number;
+    onEdit: (entry: AmountEntry) => void;
+    onDelete: (id: string) => void;
+    disabled: boolean;
+}
 
-    const Month = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-    const [year, setYear] = useState<number[]>([])
+const months = Array.from({ length: 12 }, (_, index) => index + 1);
+const currentYear = new Date().getFullYear();
+const years = Array.from({ length: 11 }, (_, index) => currentYear - index);
+const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 0 });
+const cellStyle = { border: 2, borderColor: 'white', color: 'white' };
 
-    const [rowPerPage, setPowPerPage] = useState(10)
-    const [debitAmount, setDebitAmount] = useState(0)
-    const [creditAmount, setCreditAmount] = useState(0)
-    const [profitLossCalculate, setProfitLossCalculate] = useState(0)
-    const [userAllData, setUserAllData] = useState<EditData[]>([])
-    const [lastPage, setLastPage] = useState(0)
-    let [pageNo, setPageNo] = useState(1)
-    const [disabledPrevBtn, setDisabledPrevBtn] = useState(0)
-    const [disabledNextBtn, setDisabledNextBtn] = useState(0)
-    const [filterMonth, setFilterMonth] = useState(new Date().getMonth() + 1)
-    const [filterYear, setFilterYear] = useState(new Date().getFullYear())
-    const [totalDebitAmount, setTotalDebitAmount] = useState(0)
-    const [totalCreditAmount, setTotalCreditAmount] = useState(0)
+function Total({ label, value, balance = false }: { label: string; value: number; balance?: boolean }) {
+    return (
+        <div className="border-2 border-white p-2.5 text-center">
+            <div className={balance ? (value >= 0 ? 'text-green-400 font-semibold' : 'text-red-400 font-semibold') : undefined}>{label}</div>
+            <div className="border border-white w-full my-2" />
+            <div>{numberFormat.format(value)}</div>
+        </div>
+    );
+}
 
-    React.useEffect(() => {
-        getUserSpentData()
-        setPageNo(1)
-        setPowPerPage(10)
-        setFilterMonth(new Date().getMonth() + 1)
-        setFilterYear(new Date().getFullYear())
+export default function DataPrint({ refresh, onEdit, onDelete, disabled }: DataPrintProps) {
+    const [month, setMonth] = useState(new Date().getMonth() + 1);
+    const [year, setYear] = useState(currentYear);
+    const [page, setPage] = useState(1);
+    const [rowsPerPage, setRowsPerPage] = useState(10);
+    const [reload, setReload] = useState(0);
+    const [data, setData] = useState<AmountResponse | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [failure, setFailure] = useState('');
+    const [deleting, setDeleting] = useState<string | null>(null);
 
-        const currentYear = new Date().getFullYear();
-        const lastYear = new Date().getFullYear() - 10;
+    useEffect(() => {
+        const controller = new AbortController();
+        setLoading(true);
+        setFailure('');
+        setData(null);
+        const query = new URLSearchParams({ pageNo: JSON.stringify({ pageNo: page, rowPerPage: rowsPerPage, month, year }) });
+        apiRequest<AmountResponse>(`getAllData?${query.toString()}`, { signal: controller.signal })
+            .then(result => {
+                if (controller.signal.aborted) return;
+                const lastPage = Math.max(1, result.length);
+                if (page > lastPage) setPage(lastPage);
+                else setData(result);
+            })
+            .catch(error => { if (!controller.signal.aborted) setFailure(errorMessage(error)); })
+            .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+        return () => controller.abort();
+    }, [page, rowsPerPage, month, year, refresh, reload]);
 
-        for (let i = currentYear; i >= lastYear; i--) {
-            setYear((data) => [...data, i])
+    async function deleteEntry(id: string) {
+        setDeleting(id);
+        try {
+            const result = await apiRequest<MessageResponse>(`deleteUserData?${new URLSearchParams({ id })}`, { method: 'DELETE' });
+            toast.success(result.Message);
+            onDelete(id);
+            setReload(value => value + 1);
+        } catch (error) {
+            toast.error(errorMessage(error));
+        } finally {
+            setDeleting(null);
         }
-        // eslint-disable-next-line
-    }, [])
-
-    React.useEffect(() => {
-        if (apiCall === 1) {
-            getUserSpentData()
-        }
-        // eslint-disable-next-line
-    }, [apiCall])
-
-    // Function to get user spent data
-    const getUserSpentData = () => {
-        const query = {
-            pageNo: pageNo,
-            rowPerPage: rowPerPage,
-            month: filterMonth,
-            year: filterYear
-        }
-
-        getRequest(`getAllData?pageNo=${JSON.stringify(query)}`).then((res) => {
-            console.log(res)
-            setTotalDebitAmount(res?.userTotalDebit[0]?.totalDebitAmount)
-            setTotalCreditAmount(res?.userTotalCredit[0]?.totalCreditAmount)
-            if ((res.DebitData).length > 0) {
-                setDebitAmount(res.DebitData[0]?.totalDebitAmount)
-            }
-            else {
-                setDebitAmount(0)
-            }
-
-            if ((res.CreditData).length > 0) {
-                setCreditAmount(res.CreditData[0]?.totalCreditAmount)
-            }
-            else {
-                setCreditAmount(0)
-            }
-
-            setProfitLossCalculate(((res.CreditData).length > 0 ? res.CreditData[0]?.totalCreditAmount : 0) - ((res.DebitData).length > 0 ? res.DebitData[0]?.totalDebitAmount : 0))
-
-            setUserAllData((res.UserAllDAta).reverse())
-            setLastPage(res.length)
-        }).catch((err) => {
-            console.log(err)
-        })
-    };
-
-    // Function to give style to debit and credit color
-    const amountSpentColor = (e: string): React.CSSProperties => {
-        let style: React.CSSProperties = {};
-
-        if (e === "Credit") {
-            style = { color: 'green' };
-        }
-        else {
-            style = { color: 'red' };
-        }
-
-        return style;
-    };
-
-    // Function to call previous page data
-    const previousPage = () => {
-        if (pageNo === 1) {
-            setDisabledPrevBtn(1)
-            setDisabledNextBtn(0)
-        }
-        else {
-            setPageNo(--pageNo)
-            getUserSpentData()
-            setDisabledPrevBtn(0)
-            setDisabledNextBtn(0)
-        }
-    };
-
-    // Function to call next page data
-    const nextPage = () => {
-        if (lastPage === pageNo) {
-            setDisabledNextBtn(1)
-            setDisabledPrevBtn(0)
-        }
-        else {
-            setDisabledPrevBtn(0)
-            setPageNo(++pageNo)
-            getUserSpentData()
-            setDisabledNextBtn(0)
-        }
-    };
-
-    // Function to get click edit button data 
-    const getData = (e: React.MouseEvent<HTMLButtonElement>) => {
-        const id = (e.target as HTMLButtonElement).id;
-        const data = userAllData.filter((d) => d._id === id);
-        userData(data)
-    };
-
-    // Function to delete userData
-    const deleteUSerData = (e: React.MouseEvent<HTMLButtonElement>) => {
-        const id = (e.target as HTMLButtonElement).id;
-        deleteRequest(`deleteUserData?id=${id}`).then((res) => {
-            if (res.Message.includes("Data Deleted Successfully")) {
-                deleteApiCall(1)
-                getUserSpentData()
-            }
-            else {
-                deleteApiCall(2)
-            }
-        }).catch((err) => {
-            console.log(err)
-        })
     }
 
-    // useEffect trigger when rowPerPage will change
-    useEffect(() => {
-        getUserSpentData()
-        // eslint-disable-next-line
-    }, [rowPerPage])
-
-    // useEffect trigger when filterMonth will change
-    useEffect(() => {
-        getUserSpentData()
-        // eslint-disable-next-line
-    }, [filterMonth])
-
-    // useEffect trigger when filterYear will change
-    useEffect(() => {
-        getUserSpentData()
-        // eslint-disable-next-line
-    }, [filterYear])
+    const debit = data?.DebitData[0]?.totalDebitAmount ?? 0;
+    const credit = data?.CreditData[0]?.totalCreditAmount ?? 0;
+    const totalDebit = data?.userTotalDebit[0]?.totalDebitAmount ?? 0;
+    const totalCredit = data?.userTotalCredit[0]?.totalCreditAmount ?? 0;
+    const balance = Math.round((credit - debit) * 100) / 100;
+    const totalBalance = Math.round((totalCredit - totalDebit) * 100) / 100;
+    const busy = disabled || deleting !== null || loading;
 
     return (
-        <div>
-            <div className='text-white flex justify-between'>
-                <div className='flex'>
-                    {/* div for select month */}
-                    <div className='ps-5'>
-                        <span className='ps-1'>Month:</span>
-                        <select name="month" value={filterMonth} onChange={(e) => setFilterMonth(parseInt(e.target.value))} id="month" className='rounded-lg w-full h-8 text-black px-2'>
-                            <option value="def">Please Select</option>
-                            {
-                                Month.map((e) => {
-                                    return (
-                                        <option value={e} key={e}>{e}</option>
-                                    )
-                                })
-                            }
+        <section aria-label="Income and expense records" className="text-white">
+            <div className="flex flex-wrap items-start gap-5 justify-between">
+                <div className="flex gap-3">
+                    <div>
+                        <label htmlFor="month" className="block">Month</label>
+                        <select id="month" value={month} onChange={event => { setMonth(Number(event.target.value)); setPage(1); }} className="rounded-lg h-8 text-black px-2">
+                            {months.map(value => <option value={value} key={value}>{value}</option>)}
                         </select>
                     </div>
-
-                    {/* div for select year */}
-                    <div className='ps-5'>
-                        <span className='ps-1'>Year:</span>
-                        <select name="year" id="year" value={filterYear} className='rounded-lg w-full h-8 text-black px-2' onChange={(e) => setFilterYear(parseInt(e.target.value))}>
-                            <option value="def">Please Select</option>
-                            {
-                                year?.map((e) => {
-                                    return (
-                                        <option value={e} key={e}>{e}</option>
-                                    )
-                                })
-                            }
+                    <div>
+                        <label htmlFor="year" className="block">Year</label>
+                        <select id="year" value={year} onChange={event => { setYear(Number(event.target.value)); setPage(1); }} className="rounded-lg h-8 text-black px-2">
+                            {years.map(value => <option value={value} key={value}>{value}</option>)}
                         </select>
                     </div>
                 </div>
-
-                <div className='flex'>
-                    <div className='border-2 border-white p-2.5 ms-5 me-5'>
-                        {totalDebitAmount <= totalCreditAmount ? <div className='text-center text-green-700 font-semibold'>You are in Plus</div> : <div className='text-center text-red-700 font-semibold'>You are in Minus</div>}
-                        <div className='border border-white w-full my-2'></div>
-                        <div className='text-center'>{totalCreditAmount - totalDebitAmount}</div>
-                    </div>
-
-                    <div className='border-2 border-white p-2.5'>
-                        <div className='text-center'>
-                            Total Debit Amount
-                        </div>
-                        <div className='border border-white w-full my-2'></div>
-                        <div className='text-center'>{totalDebitAmount}</div>
-                    </div>
-
-                    <div className='border-2 border-white p-2.5 ms-5'>
-                        <div className='text-center'>
-                            Total Credit Amount
-                        </div>
-                        <div className='border border-white w-full my-2'></div>
-                        <div className='text-center'>{totalCreditAmount}</div>
-                    </div>
-
-                    <div className='border-2 border-white p-2.5 ms-5'>
-                        <div className='text-center'>
-                            Debit Amount
-                        </div>
-                        <div className='border border-white w-full my-2'></div>
-                        <div className='text-center'>{debitAmount}</div>
-                    </div>
-
-                    <div className='border-2 border-white p-2.5 ms-5'>
-                        <div className='text-center'>
-                            Credit Amount
-                        </div>
-                        <div className='border border-white w-full my-2'></div>
-                        <div className='text-center'>{creditAmount}</div>
-                    </div>
-
-                    <div className='border-2 border-white p-2.5 ms-5 me-5'>
-                        {debitAmount <= creditAmount ? <div className='text-center text-green-700 font-semibold'>You are in Plus</div> : <div className='text-center text-red-700 font-semibold'>You are in Minus</div>}
-                        <div className='border border-white w-full my-2'></div>
-                        <div className='text-center'>{profitLossCalculate}</div>
-                    </div>
-                </div>
+                {data && <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
+                    <Total label={totalBalance >= 0 ? 'You are in Plus' : 'You are in Minus'} value={totalBalance} balance />
+                    <Total label="Total Debit Amount" value={totalDebit} />
+                    <Total label="Total Credit Amount" value={totalCredit} />
+                    <Total label="Debit Amount" value={debit} />
+                    <Total label="Credit Amount" value={credit} />
+                    <Total label={balance >= 0 ? 'You are in Plus' : 'You are in Minus'} value={balance} balance />
+                </div>}
             </div>
-
-            {userAllData.length > 0 ? <div className='mt-10 border-white'>
-                <TableContainer component={Paper}>
-                    <Table>
+            {loading && <p role="status" className="mt-8">Loading records...</p>}
+            {failure && <div role="alert" className="mt-8 text-red-400">{failure} <button type="button" className="underline text-white ml-2" onClick={() => setReload(value => value + 1)}>Retry</button></div>}
+            {data && data.UserAllDAta.length === 0 && <p className="mt-8">No records for this month.</p>}
+            {data && data.UserAllDAta.length > 0 && <>
+                <TableContainer component={Paper} className="mt-10">
+                    <Table aria-label="Income and expense records">
                         <TableHead>
-                            <TableRow sx={{ border: 2, borderColor: "white" }} className='signUpCard'>
-                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Amount</span></TableCell>
-                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Spent Type</span></TableCell>
-                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Description</span></TableCell>
-                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Date</span></TableCell>
-                                <TableCell align="center" sx={{ border: 2, borderColor: "white" }}><span className='text-xl font-semibold text-white'>Controls</span></TableCell>
+                            <TableRow className="signUpCard">
+                                {['Amount', 'Spent Type', 'Description', 'Date', 'Controls'].map(label => <TableCell key={label} align="center" sx={cellStyle}><span className="text-xl font-semibold">{label}</span></TableCell>)}
                             </TableRow>
                         </TableHead>
                         <TableBody>
-                            {userAllData?.map((e: any) => (
-                                <TableRow key={e._id} className='bg-[#031d4e]'>
-                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.amount}</span></TableCell>
-                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }} style={amountSpentColor(e.amountType)}> <span className='text-[17px] font-semibold'>{e.amountType}</span></TableCell>
-                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.description}</span></TableCell>
-                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}> <span className='text-[17px] text-white'>{e.date}</span> </TableCell>
-                                    <TableCell align="center" sx={{ border: 2, borderColor: "white" }}>
-                                        <div className='flex justify-center'>
-                                            <div>
-                                                <button className='bg-green-700 rounded-lg py-2 px-3 text-white font-semibold' id={e._id} onClick={getData}>Edit</button>
-                                            </div>
-
-                                            <div className='ms-3'>
-                                                <button className='bg-red-700 rounded-lg py-2 px-3 text-white font-semibold' id={e._id} onClick={deleteUSerData}>Delete</button>
-                                            </div>
+                            {data.UserAllDAta.map(entry => (
+                                <TableRow key={entry._id} className="signUpCard">
+                                    <TableCell align="center" sx={cellStyle}>{numberFormat.format(entry.amount)}</TableCell>
+                                    <TableCell align="center" sx={cellStyle}><span className={entry.amountType === 'Credit' ? 'text-green-400 font-semibold' : 'text-red-400 font-semibold'}>{entry.amountType}</span></TableCell>
+                                    <TableCell align="center" sx={cellStyle} className="break-words max-w-xs">{entry.description}</TableCell>
+                                    <TableCell align="center" sx={cellStyle}>{entry.date}</TableCell>
+                                    <TableCell align="center" sx={cellStyle}>
+                                        <div className="flex justify-center gap-3">
+                                            <button type="button" disabled={busy} className="bg-green-700 rounded-lg py-2 px-3 font-semibold" onClick={() => onEdit(entry)}>Edit</button>
+                                            <button type="button" disabled={busy} className="bg-red-700 rounded-lg py-2 px-3 font-semibold" onClick={() => deleteEntry(entry._id)}>{deleting === entry._id ? 'Deleting...' : 'Delete'}</button>
                                         </div>
                                     </TableCell>
                                 </TableRow>
@@ -287,36 +133,20 @@ export default function DataPrint({ apiCall, userData, deleteApiCall }: { apiCal
                         </TableBody>
                     </Table>
                 </TableContainer>
-            </div> : ""}
-
-            {userAllData.length > 0 ? <div className='flex pt-5 justify-between pb-10 signUpCard'>
-
-                <div className='text-white font-semibold ps-10 flex'>
-                    <div>
-                        Rows Per Page:
-                    </div>
-
-                    <div className='ps-5'>
-                        <select name="rowPerPage" id="rowPerPage" value={rowPerPage} className='h-8 bg-white text-black rounded-lg px-2' onChange={(e) => setPowPerPage(parseInt(e.target.value))}>
-                            <option value="10">10</option>
-                            <option value="20">20</option>
-                            <option value="30">30</option>
-                            <option value="40">40</option>
-                            <option value="50">50</option>
+                <div className="flex flex-wrap pt-5 justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                        <label htmlFor="rowPerPage">Rows Per Page</label>
+                        <select id="rowPerPage" value={rowsPerPage} className="h-8 bg-white text-black rounded-lg px-2" onChange={event => { setRowsPerPage(Number(event.target.value)); setPage(1); }}>
+                            {[10, 20, 30, 40, 50].map(value => <option value={value} key={value}>{value}</option>)}
                         </select>
                     </div>
-                </div>
-
-                <div className='flex'>
-                    <div className=''>
-                        {disabledPrevBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Prev</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={previousPage}>Prev</button>}
-                    </div>
-
-                    <div className='ps-5 pe-10'>
-                        {disabledNextBtn === 1 ? <button className='bg-blue-700 rounded-lg py-2 px-3'>Next</button> : <button className='bg-blue-700 rounded-lg py-2 px-3' onClick={nextPage}>Next</button>}
+                    <div className="flex items-center gap-3">
+                        <button type="button" className="bg-blue-700 rounded-lg py-2 px-3" disabled={busy || page === 1} onClick={() => setPage(value => value - 1)}>Prev</button>
+                        <span>Page {page} of {data.length}</span>
+                        <button type="button" className="bg-blue-700 rounded-lg py-2 px-3" disabled={busy || page >= data.length} onClick={() => setPage(value => value + 1)}>Next</button>
                     </div>
                 </div>
-            </div> : ""}
-        </div>
-    )
+            </>}
+        </section>
+    );
 }

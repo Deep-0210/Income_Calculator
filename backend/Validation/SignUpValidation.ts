@@ -1,18 +1,24 @@
-import joi from 'joi'
+import Joi from 'joi';
 
-export const validateSignUpUser = (data: object) => {
-    const validateData = joi.object({
-        email: joi.string().email().required(),
-        password: joi.string().min(6).required().pattern(/[0-9]/).pattern(/[a-z]/).pattern(/[A-Z]/).pattern(/[^\w]/)
-    });
+interface Credentials { email: string; password: string }
+interface OtpInput { email: string; otp: string; registrationToken: string }
 
-    return validateData.validate(data)
-}
+const email = Joi.string().trim().lowercase().email({ tlds: { allow: false } }).max(254).required();
+const newPassword = Joi.string().required().custom((value: string, helpers) => {
+    if (Array.from(value).length < 15) return helpers.error('password.length');
+    if (Buffer.byteLength(value, 'utf8') > 72) return helpers.error('password.bytes');
+    return value;
+}).messages({ 'password.bytes': 'Password must be at most 72 UTF-8 bytes', 'password.length': 'Password must contain at least 15 characters' });
 
-export const validateEmail = (data: object) => {
-    const validateEmail = joi.object({
-        email: joi.string().email().required(),
-    });
+export const validateSignUpUser = (data: unknown) => Joi.object<Credentials>({
+    email,
+    password: newPassword,
+}).required().validate(data);
 
-    return validateEmail.validate(data)
-}
+export const validateLogin = (data: unknown) => Joi.object<Credentials>({ email, password: Joi.string().max(1024).required() }).required().validate(data);
+
+export const validateOtp = (data: unknown) => Joi.object<OtpInput>({
+    email,
+    registrationToken: Joi.string().hex().length(64).required(),
+    otp: Joi.string().pattern(/^\d{6}$/).required().messages({ 'string.pattern.base': 'Enter a six-digit registration code' }),
+}).required().validate(data);
