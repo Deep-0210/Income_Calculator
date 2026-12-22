@@ -7,7 +7,7 @@ import { validateLogin } from '../Validation/SignUpValidation';
 // A valid bcrypt hash keeps unknown-user login attempts on a similar code path.
 const dummyHash = bcrypt.hashSync('unused-login-placeholder', 12);
 
-export async function userLogIn(req: Request, res: Response): Promise<void> {
+export async function createSession(req: Request, res: Response): Promise<void> {
     const { error, value } = validateLogin(req.body);
     if (error) {
         res.status(400).json({ Message: error.details[0].message });
@@ -23,5 +23,5 @@ export async function userLogIn(req: Request, res: Response): Promise<void> {
         return;
     }
     await setSession(req, res, user._id.toString());
-    res.json({ Message: 'Success' });
+    res.json({ Message: 'Success', user: { name: user.name ?? '', email: user.email } });
 }

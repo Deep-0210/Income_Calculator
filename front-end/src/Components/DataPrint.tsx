@@ -1,35 +1,150 @@
-import { useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { toast } from 'react-toastify';
-import { Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
+import { LuArrowDownLeft, LuArrowUpRight, LuChevronLeft, LuChevronRight, LuCircleAlert, LuLoaderCircle, LuPencil, LuReceiptText, LuTrash2, LuWallet } from 'react-icons/lu';
 import { apiRequest, errorMessage } from '../Service/Service';
-import { AmountEntry, AmountResponse, MessageResponse } from './Types/Type';
+import { AmountEntry, AmountResponse, Bank, MessageResponse } from './Types/Type';
 
 interface DataPrintProps {
+    profileName: string;
+    banks: Bank[];
     refresh: number;
     onEdit: (entry: AmountEntry) => void;
     onDelete: (id: string) => void;
     disabled: boolean;
+    children: ReactNode;
 }
 
-const months = Array.from({ length: 12 }, (_, index) => index + 1);
+const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', timeZone: 'UTC' });
+const months = Array.from({ length: 12 }, (_, index) => ({ value: index + 1, label: monthFormat.format(new Date(Date.UTC(2026, index, 1))) }));
 const currentYear = new Date().getFullYear();
 const years = Array.from({ length: 11 }, (_, index) => currentYear - index);
-const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 0 });
-const cellStyle = { border: 2, borderColor: 'white', color: 'white' };
+const numberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+const dateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
-function Total({ label, value, balance = false }: { label: string; value: number; balance?: boolean }) {
+type PeriodMode = 'month' | 'range' | 'all';
+
+interface Filters {
+    mode: PeriodMode;
+    month: number;
+    year: number;
+    from: string;
+    to: string;
+    bankId: string;
+    amountType: string;
+    search: string;
+}
+
+function defaultFilters(): Filters {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const prefix = `${year}-${String(month).padStart(2, '0')}`;
+    return { mode: 'month', month, year, from: `${prefix}-01`, to: `${prefix}-${String(now.getDate()).padStart(2, '0')}`, bankId: '', amountType: '', search: '' };
+}
+
+function FilterPanel({ banks, onApply }: { banks: Bank[]; onApply: (filters: Filters) => void }) {
+    const [draft, setDraft] = useState<Filters>(defaultFilters);
+    const [error, setError] = useState('');
+
+    function apply(event: FormEvent<HTMLFormElement>) {
+        event.preventDefault();
+        if (draft.mode === 'range' && (!draft.from || !draft.to || draft.from > draft.to)) {
+            setError('Choose a valid start and end date.');
+            return;
+        }
+        setError('');
+        onApply({ ...draft, search: draft.search.trim() });
+    }
+
+    function reset() {
+        const initial = defaultFilters();
+        setDraft(initial);
+        setError('');
+        onApply(initial);
+    }
+
     return (
-        <div className="border-2 border-white p-2.5 text-center">
-            <div className={balance ? (value >= 0 ? 'text-green-400 font-semibold' : 'text-red-400 font-semibold') : undefined}>{label}</div>
-            <div className="border border-white w-full my-2" />
-            <div>{numberFormat.format(value)}</div>
+        <form className="dashboard-filter-panel" aria-label="Transaction filters" onSubmit={apply}>
+            <div className="dashboard-field">
+                <label htmlFor="filter-period">Period</label>
+                <select id="filter-period" className="dashboard-input" value={draft.mode} onChange={event => { setDraft(current => ({ ...current, mode: event.target.value as PeriodMode })); setError(''); }}>
+                    <option value="month">Monthly</option><option value="range">Custom range</option><option value="all">All dates</option>
+                </select>
+            </div>
+            {draft.mode === 'month' && <>
+                <div className="dashboard-field">
+                    <label htmlFor="month">Month</label>
+                    <select id="month" className="dashboard-input" value={draft.month} onChange={event => setDraft(current => ({ ...current, month: Number(event.target.value) }))}>
+                        {months.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                </div>
+                <div className="dashboard-field">
+                    <label htmlFor="year">Year</label>
+                    <select id="year" className="dashboard-input" value={draft.year} onChange={event => setDraft(current => ({ ...current, year: Number(event.target.value) }))}>
+                        {years.map(year => <option key={year} value={year}>{year}</option>)}
+                    </select>
+                </div>
+            </>}
+            {draft.mode === 'range' && <>
+                <div className="dashboard-field">
+                    <label htmlFor="filter-from">From date</label>
+                    <input id="filter-from" className="dashboard-input" type="date" min="1900-01-01" max="9999-12-31" required value={draft.from} onChange={event => setDraft(current => ({ ...current, from: event.target.value }))} />
+                </div>
+                <div className="dashboard-field">
+                    <label htmlFor="filter-to">To date</label>
+                    <input id="filter-to" className="dashboard-input" type="date" min="1900-01-01" max="9999-12-31" required value={draft.to} onChange={event => setDraft(current => ({ ...current, to: event.target.value }))} />
+                </div>
+            </>}
+            <div className="dashboard-field">
+                <label htmlFor="filter-bank">Bank</label>
+                <select id="filter-bank" className="dashboard-input" value={draft.bankId} onChange={event => setDraft(current => ({ ...current, bankId: event.target.value }))}>
+                    <option value="">All banks</option><option value="none">No bank</option>
+                    {banks.map(bank => <option key={bank._id} value={bank._id}>{bank.name}</option>)}
+                </select>
+            </div>
+            <div className="dashboard-field">
+                <label htmlFor="filter-type">Type</label>
+                <select id="filter-type" className="dashboard-input" value={draft.amountType} onChange={event => setDraft(current => ({ ...current, amountType: event.target.value }))}>
+                    <option value="">All types</option><option value="Credit">Income</option><option value="Debit">Expense</option>
+                </select>
+            </div>
+            <div className="dashboard-field dashboard-filter-search">
+                <label htmlFor="filter-description">Search description</label>
+                <input id="filter-description" className="dashboard-input" type="search" maxLength={100} placeholder="Search transactions" value={draft.search} onChange={event => setDraft(current => ({ ...current, search: event.target.value }))} />
+            </div>
+            <div className="dashboard-filter-actions">
+                <button type="submit" className="dashboard-primary">Apply</button>
+                <button type="button" className="dashboard-secondary" onClick={reset}>Reset</button>
+            </div>
+            {error && <p className="dashboard-field-error dashboard-filter-error" role="alert">{error}</p>}
+        </form>
+    );
+}
+
+function formatDate(value: string) {
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(date.getTime()) ? dateFormat.format(date) : value;
+}
+
+function SummaryCard({ kind, label, totalLabel, value, total }: { kind: 'balance' | 'income' | 'expense'; label: string; totalLabel?: string; value?: number; total?: number }) {
+    const Icon = kind === 'balance' ? LuWallet : kind === 'income' ? LuArrowDownLeft : LuArrowUpRight;
+    return (
+        <div className={`dashboard-metric dashboard-metric--${kind}`}>
+            <div className="dashboard-metric-heading">
+                <span>{label}</span>
+                <span className="dashboard-metric-icon"><Icon aria-hidden="true" /></span>
+            </div>
+            <strong className="dashboard-metric-value" data-negative={value !== undefined && value < 0}>{value === undefined ? '—' : numberFormat.format(value)}</strong>
+            {totalLabel && <div className="dashboard-metric-total">
+                <span>{totalLabel}</span>
+                <span>{total === undefined ? '—' : numberFormat.format(total)}</span>
+            </div>}
         </div>
     );
 }
 
-export default function DataPrint({ refresh, onEdit, onDelete, disabled }: DataPrintProps) {
-    const [month, setMonth] = useState(new Date().getMonth() + 1);
-    const [year, setYear] = useState(currentYear);
+export default function DataPrint({ profileName, banks, refresh, onEdit, onDelete, disabled, children }: DataPrintProps) {
+    const [filters, setFilters] = useState<Filters>(defaultFilters);
     const [page, setPage] = useState(1);
     const [rowsPerPage, setRowsPerPage] = useState(10);
     const [reload, setReload] = useState(0);
@@ -43,8 +158,18 @@ export default function DataPrint({ refresh, onEdit, onDelete, disabled }: DataP
         setLoading(true);
         setFailure('');
         setData(null);
-        const query = new URLSearchParams({ pageNo: JSON.stringify({ pageNo: page, rowPerPage: rowsPerPage, month, year }) });
-        apiRequest<AmountResponse>(`getAllData?${query.toString()}`, { signal: controller.signal })
+        const query = new URLSearchParams({ page: String(page), limit: String(rowsPerPage) });
+        if (filters.mode === 'month') {
+            query.set('month', String(filters.month));
+            query.set('year', String(filters.year));
+        } else if (filters.mode === 'range') {
+            query.set('from', filters.from);
+            query.set('to', filters.to);
+        } else query.set('period', 'all');
+        if (filters.bankId) query.set('bankId', filters.bankId);
+        if (filters.amountType) query.set('amountType', filters.amountType);
+        if (filters.search) query.set('search', filters.search);
+        apiRequest<AmountResponse>(`transactions?${query.toString()}`, { signal: controller.signal })
             .then(result => {
                 if (controller.signal.aborted) return;
                 const lastPage = Math.max(1, result.length);
@@ -54,12 +179,12 @@ export default function DataPrint({ refresh, onEdit, onDelete, disabled }: DataP
             .catch(error => { if (!controller.signal.aborted) setFailure(errorMessage(error)); })
             .finally(() => { if (!controller.signal.aborted) setLoading(false); });
         return () => controller.abort();
-    }, [page, rowsPerPage, month, year, refresh, reload]);
+    }, [page, rowsPerPage, filters, refresh, reload]);
 
     async function deleteEntry(id: string) {
         setDeleting(id);
         try {
-            const result = await apiRequest<MessageResponse>(`deleteUserData?${new URLSearchParams({ id })}`, { method: 'DELETE' });
+            const result = await apiRequest<MessageResponse>(`transactions/${encodeURIComponent(id)}`, { method: 'DELETE' });
             toast.success(result.Message);
             onDelete(id);
             setReload(value => value + 1);
@@ -77,76 +202,91 @@ export default function DataPrint({ refresh, onEdit, onDelete, disabled }: DataP
     const balance = Math.round((credit - debit) * 100) / 100;
     const totalBalance = Math.round((totalCredit - totalDebit) * 100) / 100;
     const busy = disabled || deleting !== null || loading;
+    const hasExtraFilters = Boolean(filters.bankId || filters.amountType || filters.search);
+    const periodLabel = filters.mode === 'month' ? `${months[filters.month - 1].label} ${filters.year}`
+        : filters.mode === 'range' ? `${formatDate(filters.from)} – ${formatDate(filters.to)}` : 'All dates';
+    const activeBank = filters.bankId === 'none' ? 'No bank' : banks.find(bank => bank._id === filters.bankId)?.name;
+    const activeDetails = [periodLabel, activeBank, filters.amountType === 'Credit' ? 'Income' : filters.amountType === 'Debit' ? 'Expense' : '', filters.search ? `Search: ${filters.search}` : ''].filter(Boolean).join(' · ');
+    const periodTitle = filters.mode === 'month' ? 'Monthly' : filters.mode === 'range' ? 'Period' : 'Total';
 
     return (
-        <section aria-label="Income and expense records" className="text-white">
-            <div className="flex flex-wrap items-start gap-5 justify-between">
-                <div className="flex gap-3">
+        <>
+            <section className="dashboard-overview" aria-labelledby="dashboard-title">
+                <div className="dashboard-overview-heading">
                     <div>
-                        <label htmlFor="month" className="block">Month</label>
-                        <select id="month" value={month} onChange={event => { setMonth(Number(event.target.value)); setPage(1); }} className="rounded-lg h-8 text-black px-2">
-                            {months.map(value => <option value={value} key={value}>{value}</option>)}
-                        </select>
-                    </div>
-                    <div>
-                        <label htmlFor="year" className="block">Year</label>
-                        <select id="year" value={year} onChange={event => { setYear(Number(event.target.value)); setPage(1); }} className="rounded-lg h-8 text-black px-2">
-                            {years.map(value => <option value={value} key={value}>{value}</option>)}
-                        </select>
+                        <h1 id="dashboard-title">Dashboard</h1>
+                        <p className="dashboard-greeting">{profileName ? `Welcome, ${profileName}` : 'Welcome back'}</p>
                     </div>
                 </div>
-                {data && <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
-                    <Total label={totalBalance >= 0 ? 'You are in Plus' : 'You are in Minus'} value={totalBalance} balance />
-                    <Total label="Total Debit Amount" value={totalDebit} />
-                    <Total label="Total Credit Amount" value={totalCredit} />
-                    <Total label="Debit Amount" value={debit} />
-                    <Total label="Credit Amount" value={credit} />
-                    <Total label={balance >= 0 ? 'You are in Plus' : 'You are in Minus'} value={balance} balance />
-                </div>}
+                <FilterPanel banks={banks} onApply={next => { setFilters(next); setPage(1); }} />
+                <div className="dashboard-metrics" role="group" aria-label="Financial summary" aria-busy={loading}>
+                    <SummaryCard kind="balance" label={`${periodTitle} balance`} totalLabel={filters.mode === 'all' ? undefined : hasExtraFilters ? 'All-time (filtered)' : 'All-time balance'} value={data ? balance : undefined} total={data ? totalBalance : undefined} />
+                    <SummaryCard kind="income" label={`${periodTitle} income`} totalLabel={filters.mode === 'all' ? undefined : hasExtraFilters ? 'All-time (filtered)' : 'All-time income'} value={data ? credit : undefined} total={data ? totalCredit : undefined} />
+                    <SummaryCard kind="expense" label={`${periodTitle} expenses`} totalLabel={filters.mode === 'all' ? undefined : hasExtraFilters ? 'All-time (filtered)' : 'All-time expenses'} value={data ? debit : undefined} total={data ? totalDebit : undefined} />
+                </div>
+            </section>
+            <div className="dashboard-workspace">
+                {children}
+                <section className="dashboard-panel dashboard-transactions" aria-labelledby="transactions-heading" aria-busy={loading}>
+                    <div className="dashboard-panel-heading dashboard-transactions-heading">
+                        <div>
+                            <h2 id="transactions-heading">Transactions</h2>
+                            <p>{activeDetails}</p>
+                        </div>
+                        {data?.totalCount !== undefined && <span className="dashboard-transaction-count">{data.totalCount} {data.totalCount === 1 ? 'transaction' : 'transactions'}</span>}
+                    </div>
+                    {loading && <div className="dashboard-table-state" role="status"><LuLoaderCircle className="dashboard-spinner" aria-hidden="true" /><p>Loading records...</p></div>}
+                    {failure && <div className="dashboard-table-state dashboard-table-error" role="alert"><LuCircleAlert aria-hidden="true" /><p>{failure}</p><button type="button" className="dashboard-secondary" onClick={() => setReload(value => value + 1)}>Retry</button></div>}
+                    {data && data.UserAllDAta.length === 0 && <div className="dashboard-table-state"><span className="dashboard-empty-icon"><LuReceiptText aria-hidden="true" /></span><p className="dashboard-empty-title">{filters.mode === 'month' && !hasExtraFilters ? 'No records for this month.' : 'No transactions match these filters.'}</p><p>Add a transaction or adjust your filters.</p></div>}
+                    {data && data.UserAllDAta.length > 0 && <>
+                        <table className="dashboard-table" aria-label="Income and expense records">
+                            <colgroup><col className="dashboard-col-transaction" /><col className="dashboard-col-bank" /><col className="dashboard-col-type" /><col className="dashboard-col-amount" /><col className="dashboard-col-actions" /></colgroup>
+                            <thead>
+                                <tr><th scope="col">Transaction</th><th scope="col">Bank / account</th><th scope="col">Type</th><th scope="col">Amount</th><th scope="col">Actions</th></tr>
+                            </thead>
+                            <tbody>
+                                {data.UserAllDAta.map(entry => {
+                                    const income = entry.amountType === 'Credit';
+                                    return (
+                                        <tr key={entry._id}>
+                                            <td className="dashboard-transaction-description">
+                                                <div className="dashboard-transaction-info">
+                                                    <span className="dashboard-transaction-icon" data-type={income ? 'income' : 'expense'}>{income ? <LuArrowDownLeft aria-hidden="true" /> : <LuArrowUpRight aria-hidden="true" />}</span>
+                                                    <div><strong>{entry.description?.trim() || (income ? 'Income' : 'Expense')}</strong><time dateTime={entry.date}>{formatDate(entry.date)}</time></div>
+                                                </div>
+                                            </td>
+                                            <td className="dashboard-transaction-bank"><span>{entry.bankName?.trim() || '—'}</span></td>
+                                            <td className="dashboard-transaction-kind"><span className="dashboard-type-badge" data-type={income ? 'income' : 'expense'}>{income ? 'Income' : 'Expense'}</span></td>
+                                            <td className="dashboard-transaction-amount" data-type={income ? 'income' : 'expense'}>{income ? '+' : '−'}{numberFormat.format(entry.amount)}</td>
+                                            <td className="dashboard-transaction-controls">
+                                                <div className="dashboard-row-actions">
+                                                    <button type="button" disabled={busy} aria-label="Edit" title="Edit transaction" onClick={() => onEdit(entry)}><LuPencil aria-hidden="true" /></button>
+                                                    <button type="button" disabled={busy} aria-label={deleting === entry._id ? 'Deleting transaction' : 'Delete'} title="Delete transaction" className="dashboard-delete" onClick={() => deleteEntry(entry._id)}>
+                                                        {deleting === entry._id ? <LuLoaderCircle className="dashboard-spinner" aria-hidden="true" /> : <LuTrash2 aria-hidden="true" />}
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                        <div className="dashboard-pagination">
+                            <div className="dashboard-page-size">
+                                <label htmlFor="rowPerPage">Rows per page</label>
+                                <select id="rowPerPage" value={rowsPerPage} className="dashboard-input" onChange={event => { setRowsPerPage(Number(event.target.value)); setPage(1); }}>
+                                    {[10, 20, 30, 40, 50].map(value => <option value={value} key={value}>{value}</option>)}
+                                </select>
+                            </div>
+                            <div className="dashboard-page-controls">
+                                <button type="button" aria-label="Previous page" title="Previous page" disabled={busy || page === 1} onClick={() => setPage(value => value - 1)}><LuChevronLeft aria-hidden="true" /></button>
+                                <span>Page {page} of {data.length}</span>
+                                <button type="button" aria-label="Next page" title="Next page" disabled={busy || page >= data.length} onClick={() => setPage(value => value + 1)}><LuChevronRight aria-hidden="true" /></button>
+                            </div>
+                        </div>
+                    </>}
+                </section>
             </div>
-            {loading && <p role="status" className="mt-8">Loading records...</p>}
-            {failure && <div role="alert" className="mt-8 text-red-400">{failure} <button type="button" className="underline text-white ml-2" onClick={() => setReload(value => value + 1)}>Retry</button></div>}
-            {data && data.UserAllDAta.length === 0 && <p className="mt-8">No records for this month.</p>}
-            {data && data.UserAllDAta.length > 0 && <>
-                <TableContainer component={Paper} className="mt-10">
-                    <Table aria-label="Income and expense records">
-                        <TableHead>
-                            <TableRow className="signUpCard">
-                                {['Amount', 'Spent Type', 'Description', 'Date', 'Controls'].map(label => <TableCell key={label} align="center" sx={cellStyle}><span className="text-xl font-semibold">{label}</span></TableCell>)}
-                            </TableRow>
-                        </TableHead>
-                        <TableBody>
-                            {data.UserAllDAta.map(entry => (
-                                <TableRow key={entry._id} className="signUpCard">
-                                    <TableCell align="center" sx={cellStyle}>{numberFormat.format(entry.amount)}</TableCell>
-                                    <TableCell align="center" sx={cellStyle}><span className={entry.amountType === 'Credit' ? 'text-green-400 font-semibold' : 'text-red-400 font-semibold'}>{entry.amountType}</span></TableCell>
-                                    <TableCell align="center" sx={cellStyle} className="break-words max-w-xs">{entry.description}</TableCell>
-                                    <TableCell align="center" sx={cellStyle}>{entry.date}</TableCell>
-                                    <TableCell align="center" sx={cellStyle}>
-                                        <div className="flex justify-center gap-3">
-                                            <button type="button" disabled={busy} className="bg-green-700 rounded-lg py-2 px-3 font-semibold" onClick={() => onEdit(entry)}>Edit</button>
-                                            <button type="button" disabled={busy} className="bg-red-700 rounded-lg py-2 px-3 font-semibold" onClick={() => deleteEntry(entry._id)}>{deleting === entry._id ? 'Deleting...' : 'Delete'}</button>
-                                        </div>
-                                    </TableCell>
-                                </TableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
-                </TableContainer>
-                <div className="flex flex-wrap pt-5 justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                        <label htmlFor="rowPerPage">Rows Per Page</label>
-                        <select id="rowPerPage" value={rowsPerPage} className="h-8 bg-white text-black rounded-lg px-2" onChange={event => { setRowsPerPage(Number(event.target.value)); setPage(1); }}>
-                            {[10, 20, 30, 40, 50].map(value => <option value={value} key={value}>{value}</option>)}
-                        </select>
-                    </div>
-                    <div className="flex items-center gap-3">
-                        <button type="button" className="bg-blue-700 rounded-lg py-2 px-3" disabled={busy || page === 1} onClick={() => setPage(value => value - 1)}>Prev</button>
-                        <span>Page {page} of {data.length}</span>
-                        <button type="button" className="bg-blue-700 rounded-lg py-2 px-3" disabled={busy || page >= data.length} onClick={() => setPage(value => value + 1)}>Next</button>
-                    </div>
-                </div>
-            </>}
-        </section>
+        </>
     );
 }

@@ -1,13 +1,15 @@
 import { Router } from 'express';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
-import { checkUser } from '../Controller/SignUp';
-import { checkUserOtp } from '../Controller/CheckOtp';
-import { userLogIn } from '../Controller/LogIn';
+import { startRegistration } from '../Controller/SignUp';
+import { verifyRegistration } from '../Controller/CheckOtp';
+import { createSession } from '../Controller/LogIn';
 import { validateToken } from '../Middleware/Middleware';
-import { addAmount, deleteUserData, getAddedData, updateUserData } from '../Controller/AddAmount';
+import { createTransaction, deleteTransaction, listTransactions, updateTransaction } from '../Controller/AddAmount';
 import { getLogs } from '../Controller/logs';
 import { revokeSession } from '../Security/session';
 import { MongoRateLimitStore } from '../Security/rateLimit';
+import { updateProfile } from '../Controller/Profile';
+import { createBank, listBanks } from '../Controller/Bank';
 
 const route = Router();
 const authLimit = (scope: string, limit: number, account = false) => rateLimit({
@@ -20,20 +22,26 @@ const authLimit = (scope: string, limit: number, account = false) => rateLimit({
     message: { Message: 'Too many requests. Please try again later.' },
 });
 
-route.post('/checkRegisterUser', authLimit('register-ip', 10), authLimit('register-account', 5, true), checkUser);
-route.post('/checkUserOtp', authLimit('otp-ip', 30), checkUserOtp);
-route.post('/userLogIn', authLimit('login-ip', 20), authLimit('login-account', 10, true), userLogIn);
-route.post('/logout', async (req, res) => {
-    await revokeSession(req, res);
-    res.json({ Message: 'Logged out.' });
-});
+route.post('/auth/registrations', authLimit('register-ip', 10), authLimit('register-account', 5, true), startRegistration);
+route.post('/auth/registrations/verify', authLimit('otp-ip', 30), verifyRegistration);
+route.route('/auth/session')
+    .post(authLimit('login-ip', 20), authLimit('login-account', 10, true), createSession)
+    .get(validateToken, (_req, res) => { res.json({ name: res.locals.userName, email: res.locals.userEmail }); })
+    .delete(async (req, res) => {
+        await revokeSession(req, res);
+        res.json({ Message: 'Logged out.' });
+    });
 
-route.use(validateToken);
-route.get('/session', (_req, res) => { res.json({ email: res.locals.userEmail }); });
-route.get('/logs', getLogs);
-route.post('/addAmount', addAmount);
-route.get('/getAllData', getAddedData);
-route.put('/updateUserData', updateUserData);
-route.delete('/deleteUserData', deleteUserData);
+route.get('/admin/logs', validateToken, getLogs);
+route.put('/users/me', validateToken, updateProfile);
+route.route('/banks')
+    .get(validateToken, listBanks)
+    .post(validateToken, createBank);
+route.route('/transactions')
+    .get(validateToken, listTransactions)
+    .post(validateToken, createTransaction);
+route.route('/transactions/:id')
+    .put(validateToken, updateTransaction)
+    .delete(validateToken, deleteTransaction);
 
 export default route;

@@ -1,11 +1,122 @@
-.headingText {
-    background-image: radial-gradient(circle farthest-corner at 10% 20%, rgba(255, 209, 67, 1) 0%, rgba(255, 145, 83, 1) 90%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
+:root {
+    color-scheme: light;
+    --app-background: #f8faf9;
+    --app-surface: #fff;
+    --app-text: #172b3a;
+    --app-muted: #536471;
+    --app-accent: #176655;
+    --app-accent-hover: #104e42;
+    --app-action-text: #fff;
+    --app-focus: #17665520;
+    --app-border: #aebdbd;
+    --app-divider: #dbe3e0;
+    --app-icon: #667e84;
+    --app-placeholder: #697b82;
+    --app-hover: #edf3f1;
+    --app-error: #a12727;
+    --app-error-border: #bd3b37;
+    --app-error-ring: #bd3b3720;
+    --app-error-background: #fff2f0;
+    --app-error-panel-border: #efceca;
 }
 
-.signUpCard, body {
-    background-color: #031d4e;
+:root[data-theme='dark'] {
+    color-scheme: dark;
+    --app-background: #111d24;
+    --app-surface: #1b2c34;
+    --app-text: #f1f6f5;
+    --app-muted: #b7c8c9;
+    --app-accent: #86d9bd;
+    --app-accent-hover: #a6e8d2;
+    --app-action-text: #102b39;
+    --app-focus: #86d9bd38;
+    --app-border: #70888e;
+    --app-divider: #364c54;
+    --app-icon: #9cb5b8;
+    --app-placeholder: #a0b4ba;
+    --app-hover: #293f46;
+    --app-error: #ffb4ad;
+    --app-error-border: #ff9188;
+    --app-error-ring: #ff918838;
+    --app-error-background: #3b2428;
+    --app-error-panel-border: #89555a;
+}
+
+body, .signUpCard {
+    background-color: var(--app-background);
+    color: var(--app-text);
+}
+
+.headingText {
+    color: var(--app-text);
+}
+
+.theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 44px;
+    gap: 9px;
+    padding: 8px 13px;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 0.875rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.theme-toggle svg {
+    width: 19px;
+    height: 19px;
+    flex-shrink: 0;
+    color: var(--app-muted);
+}
+
+.theme-toggle:hover {
+    background: var(--app-hover);
+}
+
+.theme-toggle:focus-visible {
+    outline: 3px solid var(--app-accent);
+    outline-offset: 3px;
+}
+
+.app-card {
+    background: var(--app-surface);
+    border-color: var(--app-divider);
+}
+
+.app-input {
+    background: var(--app-surface);
+    color: var(--app-text);
+    border: 1px solid var(--app-border);
+}
+
+.app-action {
+    background: var(--app-accent);
+    color: var(--app-action-text);
+}
+
+.app-action:hover:not(:disabled) {
+    background: var(--app-accent-hover);
+}
+
+.app-error {
+    color: var(--app-error);
+}
+
+.signUpCard :is(button, a, input, select, textarea):focus-visible {
+    outline: 2px solid var(--app-accent);
+    outline-offset: 2px;
+}
+
+@media (max-width: 500px) {
+    .theme-toggle span {
+        display: none;
+    }
 }
 
 button:disabled {

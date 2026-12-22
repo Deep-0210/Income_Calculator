@@ -10,13 +10,14 @@ import { userAmountModel } from './Models/Amount';
 import route from './Routes/Route';
 import { sessionModel } from './Models/Session';
 import { rateLimitModel } from './Models/RateLimit';
+import { bankModel } from './Models/Bank';
 
 let databaseConnection: Promise<void> | undefined;
 async function connectDatabase(): Promise<void> {
     if (!databaseConnection) {
         databaseConnection = mongoose.connect(config.mongoUrl, { dbName: 'incomeManagement', serverSelectionTimeoutMS: 10_000 })
             .then(async () => {
-                await Promise.all([userRegisterModel.init(), userOtpModel.init(), userAmountModel.init(), sessionModel.init(), rateLimitModel.init()]);
+                await Promise.all([userRegisterModel.init(), userOtpModel.init(), userAmountModel.init(), sessionModel.init(), rateLimitModel.init(), bankModel.init()]);
                 console.log('Database connected.');
             })
             .catch(error => {
@@ -59,11 +60,10 @@ export function createApp(ensureDatabase: () => Promise<void> = connectDatabase)
         await ensureDatabase();
         res.json({ status: 'ok' });
     });
-    app.use(async (_req, _res, next) => {
+    app.use('/api/v1', async (_req, _res, next) => {
         await ensureDatabase();
         next();
-    });
-    app.use('/', route);
+    }, route);
     app.use((_req, res) => { res.status(404).json({ Message: 'Route not found.' }); });
     const handleError: ErrorRequestHandler = (error, _req, res, next) => {
         if (res.headersSent) {

@@ -1,16 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFormik } from 'formik';
 import * as yup from 'yup';
 import { toast } from 'react-toastify';
+import { LuArrowDownLeft, LuArrowUpRight, LuCheck, LuLogOut, LuPlus } from 'react-icons/lu';
 import { apiRequest, errorMessage } from '../Service/Service';
-import { AmountEntry, AmountFormValues, MessageResponse } from './Types/Type';
+import { AmountEntry, AmountFormValues, Bank, MessageResponse, UserProfile } from './Types/Type';
 import DataPrint from './DataPrint';
+import BankEditor from './BankEditor';
+import ProfileEditor from './ProfileEditor';
+import ThemeToggle from '../Theme';
+import './Dashboard.css';
 
-const initialValues: AmountFormValues = { userAmount: '', amountType: '', description: '', spentDate: '' };
 const validationSchema = yup.object({
     userAmount: yup.string().required('Amount is required').matches(/^\d+(\.\d{1,2})?$/, 'Enter a positive amount with up to two decimal places')
         .test('amount', 'Amount must be between 0.01 and 1,000,000,000', value => Number(value) >= 0.01 && Number(value) <= 1_000_000_000),
-    amountType: yup.string().oneOf(['Debit', 'Credit'], 'Select Debit or Credit').required('Amount type is required'),
+    amountType: yup.string().oneOf(['Debit', 'Credit'], 'Select income or expense').required('Transaction type is required'),
+    bankId: yup.string().matches(/^([a-f0-9]{24})?$/i, 'Select a saved bank'),
     description: yup.string().max(500, 'Description must contain at most 500 characters'),
     spentDate: yup.string().required('Date is required'),
 });
@@ -20,27 +25,45 @@ function localDate() {
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
-export default function UserMainPage({ onLogout }: { onLogout: () => void }) {
+function newTransaction(): AmountFormValues {
+    return { userAmount: '', amountType: '', bankId: '', description: '', spentDate: localDate() };
+}
+
+interface UserMainPageProps {
+    profile: UserProfile;
+    onProfileChange: (profile: UserProfile) => void;
+    onLogout: () => void;
+}
+
+export default function UserMainPage({ profile, onProfileChange, onLogout }: UserMainPageProps) {
     const [editId, setEditId] = useState<string | null>(null);
     const [refresh, setRefresh] = useState(0);
     const [loggingOut, setLoggingOut] = useState(false);
+    const [profileOpen, setProfileOpen] = useState(false);
+    const [banks, setBanks] = useState<Bank[]>([]);
+    const [banksLoading, setBanksLoading] = useState(true);
+    const [banksError, setBanksError] = useState('');
+    const [banksReload, setBanksReload] = useState(0);
+    const [bankEditorOpen, setBankEditorOpen] = useState(false);
+    const amountInput = useRef<HTMLInputElement>(null);
     const form = useFormik<AmountFormValues>({
-        initialValues,
+        initialValues: newTransaction(),
         validationSchema,
         onSubmit: async (values, { resetForm }) => {
             const body = {
                 amount: Number(values.userAmount),
                 amountType: values.amountType,
+                bankId: values.bankId || null,
                 description: values.description.trim(),
                 amountDate: values.spentDate,
             };
             try {
                 const result = editId
-                    ? await apiRequest<MessageResponse>('updateUserData', { method: 'PUT', body: { ...body, id: editId } })
-                    : await apiRequest<MessageResponse>('addAmount', { method: 'POST', body });
+                    ? await apiRequest<MessageResponse>(`transactions/${encodeURIComponent(editId)}`, { method: 'PUT', body })
+                    : await apiRequest<MessageResponse>('transactions', { method: 'POST', body });
                 toast.success(result.Message);
                 setEditId(null);
-                resetForm();
+                resetForm({ values: newTransaction() });
                 setRefresh(value => value + 1);
             } catch (error) {
                 toast.error(errorMessage(error));
@@ -48,20 +71,44 @@ export default function UserMainPage({ onLogout }: { onLogout: () => void }) {
         },
     });
 
+    useEffect(() => {
+        const controller = new AbortController();
+        setBanksLoading(true);
+        setBanksError('');
+        apiRequest<Bank[]>('banks', { signal: controller.signal })
+            .then(result => { if (!controller.signal.aborted) setBanks(result); })
+            .catch(error => { if (!controller.signal.aborted) setBanksError(errorMessage(error)); })
+            .finally(() => { if (!controller.signal.aborted) setBanksLoading(false); });
+        return () => controller.abort();
+    }, [banksReload]);
+
+    function onBankAdded(bank: Bank) {
+        setBanks(current => [...current.filter(item => item._id !== bank._id), bank].sort((a, b) => a.name.localeCompare(b.name)));
+        void form.setFieldValue('bankId', bank._id);
+        setBankEditorOpen(false);
+        toast.success('Bank added.');
+    }
+
     function editEntry(entry: AmountEntry) {
         setEditId(entry._id);
-        form.resetForm({ values: { userAmount: String(entry.amount), amountType: entry.amountType, description: entry.description ?? '', spentDate: entry.date } });
+        const selectedBank = entry.bankId ?? banks.find(bank => bank.name.toLowerCase() === entry.bankName?.trim().toLowerCase())?._id ?? '';
+        const { bankId, bankName } = entry;
+        if (bankId && bankName && !banks.some(bank => bank._id === bankId)) {
+            setBanks(current => [...current.filter(bank => bank._id !== bankId), { _id: bankId, name: bankName }].sort((a, b) => a.name.localeCompare(b.name)));
+        }
+        form.resetForm({ values: { userAmount: String(entry.amount), amountType: entry.amountType, bankId: selectedBank, description: entry.description ?? '', spentDate: entry.date } });
+        amountInput.current?.focus();
     }
 
     function cancelEdit() {
         setEditId(null);
-        form.resetForm();
+        form.resetForm({ values: newTransaction() });
     }
 
     async function logout() {
         setLoggingOut(true);
         try {
-            await apiRequest<MessageResponse>('logout', { method: 'POST', body: {} });
+            await apiRequest<MessageResponse>('auth/session', { method: 'DELETE' });
             onLogout();
         } catch (error) {
             toast.error(errorMessage(error));
@@ -70,47 +117,90 @@ export default function UserMainPage({ onLogout }: { onLogout: () => void }) {
         }
     }
 
+    const displayName = profile.name?.trim() || '';
+    const initials = displayName ? displayName.split(/\s+/).slice(0, 2).map(part => Array.from(part)[0]).join('').toUpperCase() : profile.email.charAt(0).toUpperCase();
+
     return (
-        <main className="min-h-screen signUpCard text-white">
-            <header className="flex justify-between items-center gap-3">
-                <h1 className="text-3xl font-semibold p-3.5 headingText">Calculate Your Spent</h1>
-                <button type="button" disabled={loggingOut} className="bg-green-700 py-2 px-3 rounded-lg font-semibold mr-3.5 whitespace-nowrap" onClick={logout}>{loggingOut ? 'Logging out...' : 'Log-Out'}</button>
+        <div className="dashboard-page">
+            <header className="dashboard-header">
+                <div className="dashboard-header-inner">
+                    <div className="dashboard-brand">
+                        <img src="/logo192.png" alt="" width={40} height={40} />
+                        <span>Income Calculator</span>
+                    </div>
+                    <div className="dashboard-header-actions">
+                        <button type="button" className="dashboard-profile-button" aria-label="Edit profile" aria-expanded={profileOpen} aria-controls={profileOpen ? 'profile-editor' : undefined} onClick={() => setProfileOpen(open => !open)}>
+                            <span className="dashboard-avatar" aria-hidden="true">{initials}</span>
+                            <span className="dashboard-profile-identity"><strong>{displayName || 'Add your name'}</strong><span>{profile.email}</span></span>
+                        </button>
+                        <ThemeToggle />
+                        <button type="button" disabled={loggingOut} className="dashboard-sign-out" onClick={logout} aria-label={loggingOut ? 'Signing out' : 'Sign out'}>
+                            <LuLogOut aria-hidden="true" /> <span>{loggingOut ? 'Signing out...' : 'Sign out'}</span>
+                        </button>
+                    </div>
+                </div>
             </header>
-            <div className="w-[500px] max-w-[calc(100%-2rem)] pb-5 border-2 border-white rounded-lg mx-auto mt-14">
-                <form onSubmit={form.handleSubmit}>
-                    <div className="w-full px-5 mt-5">
-                        <label htmlFor="userAmount" className="block text-sm font-semibold mb-1">Amount</label>
-                        <input id="userAmount" type="text" inputMode="decimal" required className="bg-white rounded-lg w-full px-2 h-8 text-black" {...form.getFieldProps('userAmount')} />
-                        {form.touched.userAmount && form.errors.userAmount && <p role="alert" className="text-red-400 text-sm">{form.errors.userAmount}</p>}
-                    </div>
-                    <div className="w-full px-5 mt-5">
-                        <label htmlFor="amountType" className="block text-sm font-semibold mb-1">Amount type</label>
-                        <select id="amountType" required className="rounded-lg w-full h-8 text-black" {...form.getFieldProps('amountType')}>
-                            <option value="">Please Select</option>
-                            <option value="Debit">Debit</option>
-                            <option value="Credit">Credit</option>
-                        </select>
-                        {form.touched.amountType && form.errors.amountType && <p role="alert" className="text-red-400 text-sm">{form.errors.amountType}</p>}
-                    </div>
-                    <div className="w-full px-5 mt-5">
-                        <label htmlFor="description" className="block text-sm font-semibold mb-1">Description</label>
-                        <textarea id="description" rows={3} maxLength={500} className="w-full rounded-lg px-2 pt-1 text-black" {...form.getFieldProps('description')} />
-                        {form.touched.description && form.errors.description && <p role="alert" className="text-red-400 text-sm">{form.errors.description}</p>}
-                    </div>
-                    <div className="w-full px-5 mt-5">
-                        <label htmlFor="spentDate" className="block text-sm font-semibold mb-1">Date</label>
-                        <input type="date" id="spentDate" min="1900-01-01" max={localDate()} required className="w-full rounded-lg h-8 px-2 text-black" {...form.getFieldProps('spentDate')} />
-                        {form.touched.spentDate && form.errors.spentDate && <p role="alert" className="text-red-400 text-sm">{form.errors.spentDate}</p>}
-                    </div>
-                    <div className="flex justify-center gap-3 mt-5">
-                        <button type="submit" disabled={form.isSubmitting} className="bg-green-700 rounded-lg py-2 px-3">{form.isSubmitting ? 'Saving...' : editId ? 'Save' : 'Submit'}</button>
-                        {editId && <button type="button" disabled={form.isSubmitting} className="border border-white rounded-lg py-2 px-3" onClick={cancelEdit}>Cancel</button>}
-                    </div>
-                </form>
-            </div>
-            <div className="mt-24 p-5">
-                <DataPrint refresh={refresh} onEdit={editEntry} onDelete={id => { if (id === editId) cancelEdit(); }} disabled={form.isSubmitting} />
-            </div>
-        </main>
+            <main className="dashboard-content">
+                {profileOpen && <ProfileEditor profile={profile} onSaved={updated => { onProfileChange(updated); setProfileOpen(false); }} onCancel={() => setProfileOpen(false)} />}
+                <DataPrint profileName={displayName} banks={banks} refresh={refresh} onEdit={editEntry} onDelete={id => { if (id === editId) cancelEdit(); }} disabled={form.isSubmitting}>
+                    <section className="dashboard-panel dashboard-entry" aria-labelledby="entry-heading">
+                        <div className="dashboard-panel-heading">
+                            <h2 id="entry-heading">{editId ? 'Edit transaction' : 'New transaction'}</h2>
+                        </div>
+                        {bankEditorOpen && <BankEditor onAdded={onBankAdded} onCancel={() => setBankEditorOpen(false)} />}
+                        <form className="dashboard-form" onSubmit={form.handleSubmit} aria-busy={form.isSubmitting}>
+                            <fieldset className="dashboard-field dashboard-field--wide" aria-invalid={!!(form.touched.amountType && form.errors.amountType)} aria-describedby={form.touched.amountType && form.errors.amountType ? 'type-error' : undefined}>
+                                <legend>Transaction type</legend>
+                                <div className="dashboard-type-picker">
+                                    <label className="dashboard-type-option" data-type="income">
+                                        <input type="radio" name="amountType" value="Credit" checked={form.values.amountType === 'Credit'} onChange={form.handleChange} onBlur={form.handleBlur} required disabled={form.isSubmitting} />
+                                        <span><LuArrowDownLeft aria-hidden="true" /> Income</span>
+                                    </label>
+                                    <label className="dashboard-type-option" data-type="expense">
+                                        <input type="radio" name="amountType" value="Debit" checked={form.values.amountType === 'Debit'} onChange={form.handleChange} onBlur={form.handleBlur} required disabled={form.isSubmitting} />
+                                        <span><LuArrowUpRight aria-hidden="true" /> Expense</span>
+                                    </label>
+                                </div>
+                                {form.touched.amountType && form.errors.amountType && <p id="type-error" role="alert" className="dashboard-field-error">{form.errors.amountType}</p>}
+                            </fieldset>
+                            <div className="dashboard-field">
+                                <label htmlFor="userAmount">Amount</label>
+                                <input ref={amountInput} id="userAmount" type="text" inputMode="decimal" placeholder="0.00" required readOnly={form.isSubmitting} className="dashboard-input dashboard-amount-input" aria-invalid={!!(form.touched.userAmount && form.errors.userAmount)} aria-describedby={form.touched.userAmount && form.errors.userAmount ? 'amount-error' : undefined} {...form.getFieldProps('userAmount')} />
+                                {form.touched.userAmount && form.errors.userAmount && <p id="amount-error" role="alert" className="dashboard-field-error">{form.errors.userAmount}</p>}
+                            </div>
+                            <div className="dashboard-field">
+                                <label htmlFor="spentDate">Date</label>
+                                <input id="spentDate" type="date" min="1900-01-01" max={localDate()} required readOnly={form.isSubmitting} className="dashboard-input" aria-invalid={!!(form.touched.spentDate && form.errors.spentDate)} aria-describedby={form.touched.spentDate && form.errors.spentDate ? 'date-error' : undefined} {...form.getFieldProps('spentDate')} />
+                                {form.touched.spentDate && form.errors.spentDate && <p id="date-error" role="alert" className="dashboard-field-error">{form.errors.spentDate}</p>}
+                            </div>
+                            <div className="dashboard-field dashboard-field--wide">
+                                <div className="dashboard-field-heading">
+                                    <label htmlFor="bankId">Bank / account <span>(optional)</span></label>
+                                    <button type="button" className="dashboard-text-action" aria-expanded={bankEditorOpen} aria-controls={bankEditorOpen ? 'bank-editor' : undefined} disabled={form.isSubmitting || banksLoading} onClick={() => setBankEditorOpen(open => !open)}><LuPlus aria-hidden="true" /> Add bank</button>
+                                </div>
+                                <select id="bankId" className="dashboard-input" disabled={form.isSubmitting || banksLoading} aria-invalid={!!(form.touched.bankId && form.errors.bankId)} aria-describedby={form.touched.bankId && form.errors.bankId ? 'bank-error' : undefined} {...form.getFieldProps('bankId')}>
+                                    <option value="">{banksLoading ? 'Loading banks...' : 'No bank selected'}</option>
+                                    {banks.map(bank => <option key={bank._id} value={bank._id}>{bank.name}</option>)}
+                                </select>
+                                {form.touched.bankId && form.errors.bankId && <p id="bank-error" role="alert" className="dashboard-field-error">{form.errors.bankId}</p>}
+                                {banksError && <p role="alert" className="dashboard-field-error">{banksError} <button type="button" className="underline" onClick={() => setBanksReload(value => value + 1)}>Retry</button></p>}
+                            </div>
+                            <div className="dashboard-field dashboard-field--wide">
+                                <label htmlFor="description">Description <span>(optional)</span></label>
+                                <textarea id="description" rows={2} maxLength={500} placeholder="e.g. Groceries, salary" readOnly={form.isSubmitting} className="dashboard-input" aria-invalid={!!(form.touched.description && form.errors.description)} aria-describedby={form.touched.description && form.errors.description ? 'description-error' : undefined} {...form.getFieldProps('description')} />
+                                {form.touched.description && form.errors.description && <p id="description-error" role="alert" className="dashboard-field-error">{form.errors.description}</p>}
+                            </div>
+                            <div className="dashboard-form-actions">
+                                <button type="submit" disabled={form.isSubmitting} className="dashboard-primary">
+                                    {editId ? <LuCheck aria-hidden="true" /> : <LuPlus aria-hidden="true" />}
+                                    {form.isSubmitting ? 'Saving...' : editId ? 'Save changes' : 'Add transaction'}
+                                </button>
+                                {editId && <button type="button" disabled={form.isSubmitting} className="dashboard-secondary" onClick={cancelEdit}>Cancel</button>}
+                            </div>
+                        </form>
+                    </section>
+                </DataPrint>
+            </main>
+        </div>
     );
 }

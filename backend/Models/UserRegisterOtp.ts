@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { emailCollation } from './UserRegister';
 
 const userOtp = new mongoose.Schema({
+    name: { type: String, trim: true, maxlength: 100, default: '' },
     email: { type: String, required: true, trim: true, lowercase: true },
     otpHash: { type: String, required: true, select: false },
     registrationHash: { type: String, required: true, select: false },
