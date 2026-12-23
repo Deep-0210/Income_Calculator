@@ -17,9 +17,13 @@ let mongoClosed;
 let server;
 let baseUrl;
 let otp;
+let failRegistrationMail = false;
 let userRegisterModel;
 let userOtpModel;
 let userAmountModel;
+let emailChangeModel;
+let rateLimitModel;
+const emailChangeCodes = new Map();
 
 async function freePort() {
     const socket = net.createServer();
@@ -60,10 +64,16 @@ before(async () => {
     process.env.Mail_Secret = '';
     process.env.Mail_Subject = '';
     const otpUtil = require('../dist/Security/otp');
-    otpUtil.sendOtp = async (_email, code) => { otp = code; };
+    otpUtil.sendOtp = async (_email, code) => {
+        if (failRegistrationMail) throw new Error('Simulated mail failure');
+        otp = code;
+    };
+    otpUtil.sendEmailChangeCode = async (email, code, destination) => { emailChangeCodes.set(destination, { email, code }); };
     ({ userRegisterModel } = require('../dist/Models/UserRegister'));
     ({ userOtpModel } = require('../dist/Models/UserRegisterOtp'));
     ({ userAmountModel } = require('../dist/Models/Amount'));
+    ({ emailChangeModel } = require('../dist/Models/EmailChange'));
+    ({ rateLimitModel } = require('../dist/Models/RateLimit'));
     const { createApp } = require('../dist/index');
     server = createApp().listen(0, '127.0.0.1');
     await new Promise(resolve => server.once('listening', resolve));
@@ -104,7 +114,7 @@ function cookieOf(response) {
 
 test('registration, login, user-isolated CRUD, totals, pagination and logout with real MongoDB', async () => {
     const firstEmail = 'first@example.com';
-    const password = 'a'.repeat(72);
+    const password = 'Ab1!' + 'a'.repeat(68);
     const signup = await api('auth/registrations', 'POST', { name: 'First User', email: firstEmail, password });
     assert.equal(signup.status, 200);
     const { registrationToken } = await signup.json();
@@ -115,6 +125,24 @@ test('registration, login, user-isolated CRUD, totals, pagination and logout wit
     assert.ok(challenge.passwordHash && challenge.passwordHash !== password);
     assert.ok(challenge.registrationHash && challenge.registrationHash !== registrationToken);
     assert.ok(challenge.expiresAt > new Date());
+    const originalCode = otp;
+    const resendBody = { email: firstEmail, registrationToken };
+    assert.equal((await api('auth/registrations/resend', 'POST', resendBody)).status, 429);
+    const cooldownId = crypto.createHmac('sha256', process.env.JWT_ENCRYPT).update(`cooldown:registration:${firstEmail}`).digest('hex');
+    await rateLimitModel.updateOne({ _id: cooldownId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+    await userOtpModel.updateOne({ email: firstEmail }, { $set: { updatedAt: new Date(Date.now() - 61_000) } }, { timestamps: false });
+    failRegistrationMail = true;
+    assert.equal((await api('auth/registrations/resend', 'POST', resendBody)).status, 503);
+    failRegistrationMail = false;
+    const preserved = await userOtpModel.findOne({ email: firstEmail }).select('+otpHash').lean();
+    assert.equal(preserved.otpHash, challenge.otpHash);
+    assert.equal(preserved.expiresAt.getTime(), challenge.expiresAt.getTime());
+    assert.equal((await api('auth/registrations/resend', 'POST', resendBody)).status, 200);
+    assert.notEqual(otp, originalCode);
+    const resent = await userOtpModel.findOne({ email: firstEmail }).select('+passwordHash +registrationHash').lean();
+    assert.equal(resent.passwordHash, challenge.passwordHash);
+    assert.equal(resent.registrationHash, challenge.registrationHash);
+    assert.equal((await api('auth/registrations/verify', 'POST', { ...resendBody, otp: originalCode })).status, 400);
     const verified = await api('auth/registrations/verify', 'POST', { email: firstEmail, registrationToken, otp });
     assert.equal(verified.status, 201);
     assert.deepEqual((await verified.json()).user, { name: 'First User', email: firstEmail });
@@ -122,6 +150,8 @@ test('registration, login, user-isolated CRUD, totals, pagination and logout wit
     const firstCookie = cookieOf(verified);
     assert.equal((await api('auth/session', 'POST', { email: firstEmail, password: password + 'extra' })).status, 401);
     assert.equal((await api('auth/registrations/verify', 'POST', { email: firstEmail, registrationToken, otp })).status, 400);
+    assert.equal((await api('auth/registrations', 'POST', { name: 'Another Name', email: 'FIRST@example.com', password })).status, 429);
+    await rateLimitModel.updateOne({ _id: cooldownId }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
     const duplicate = await api('auth/registrations', 'POST', { name: 'Another Name', email: 'FIRST@example.com', password });
     assert.equal(duplicate.status, 200);
     assert.equal(await userRegisterModel.countDocuments(), 1);
@@ -209,4 +239,94 @@ test('registration, login, user-isolated CRUD, totals, pagination and logout wit
     assert.equal((await api('auth/session', 'DELETE', undefined, firstCookie)).status, 200);
     assert.equal((await api('auth/session', 'GET', undefined, firstCookie)).status, 401);
     assert.equal((await api('auth/session', 'GET', undefined, secondCookie)).status, 200);
+});
+
+test('changes the login email only after password reauthentication and both session-bound codes', async () => {
+    const currentEmail = 'change-current@example.com';
+    const newEmail = 'change-new@example.com';
+    const password = 'R9!xT6w@';
+    const user = await userRegisterModel.create({ name: 'Email Change User', email: currentEmail, password: await bcrypt.hash(password, 12) });
+    const otherAddress = 'already-used@example.com';
+    await userRegisterModel.create({ name: 'Other User', email: otherAddress, password: await bcrypt.hash(password, 12) });
+    const originalSession = cookieOf(await api('auth/session', 'POST', { email: currentEmail, password }));
+    const otherSession = cookieOf(await api('auth/session', 'POST', { email: currentEmail, password }));
+    const bank = await (await api('banks', 'POST', { name: 'Example Bank' }, originalSession)).json();
+    assert.equal((await api('transactions', 'POST', { amount: 10, amountType: 'Credit', amountDate: '2026-01-15', bankId: bank._id }, originalSession)).status, 201);
+    const request = { name: 'Updated User', email: newEmail, confirmEmail: newEmail, password };
+    assert.equal((await api('users/me/email-change', 'POST', request)).status, 401);
+    assert.equal((await api('users/me/email-change', 'POST', { ...request, confirmEmail: 'typo@example.com' }, originalSession)).status, 400);
+    assert.equal(await emailChangeModel.countDocuments({ user: user._id }), 0);
+    assert.equal((await api('users/me/email-change', 'POST', { ...request, password: 'incorrect' }, originalSession)).status, 403);
+    assert.equal((await api('users/me/email-change', 'POST', { ...request, email: currentEmail, confirmEmail: currentEmail }, originalSession)).status, 400);
+    assert.equal((await api('users/me/email-change', 'POST', { ...request, email: otherAddress.toUpperCase(), confirmEmail: otherAddress }, originalSession)).status, 409);
+    const response = await api('users/me/email-change', 'POST', { ...request, email: newEmail.toUpperCase() }, originalSession);
+    assert.equal(response.status, 200);
+    const { changeToken } = await response.json();
+    const current = emailChangeCodes.get('current');
+    const proposed = emailChangeCodes.get('new');
+    assert.equal(current.email, currentEmail);
+    assert.equal(proposed.email, newEmail);
+    assert.match(current.code, /^\d{6}$/);
+    assert.match(proposed.code, /^\d{6}$/);
+    assert.notEqual(current.code, proposed.code);
+    const stored = await emailChangeModel.findOne({ user: user._id }).select('+tokenHash +currentOtpHash +newOtpHash').lean();
+    assert.notEqual(stored.tokenHash, changeToken);
+    assert.notEqual(stored.currentOtpHash, current.code);
+    assert.notEqual(stored.newOtpHash, proposed.code);
+    assert.ok(stored.expiresAt > new Date());
+    assert.equal((await api('users/me/email-change', 'POST', request, originalSession)).status, 429);
+    assert.deepEqual(await (await api('auth/session', 'GET', undefined, originalSession)).json(), { name: 'Email Change User', email: currentEmail });
+    const verification = { changeToken, currentCode: current.code, newCode: proposed.code };
+    assert.equal((await api('users/me/email-change/verify', 'POST', verification, otherSession)).status, 400);
+    const incorrectCode = (Number(proposed.code) + 1).toString().padStart(6, '0').slice(-6);
+    assert.equal((await api('users/me/email-change/verify', 'POST', { ...verification, newCode: incorrectCode }, originalSession)).status, 400);
+    const remainingChallenge = await emailChangeModel.findOne({ user: user._id }).lean();
+    assert.ok(remainingChallenge, 'An incorrect code must not remove the pending email change');
+    assert.equal(remainingChallenge.attempts, 1);
+    assert.equal(remainingChallenge.expiresAt.getTime(), stored.expiresAt.getTime());
+    assert.equal((await userRegisterModel.findById(user._id)).email, currentEmail);
+    const confirmed = await api('users/me/email-change/verify', 'POST', verification, originalSession);
+    assert.equal(confirmed.status, 200);
+    assert.deepEqual(await confirmed.json(), { name: request.name, email: newEmail });
+    const newSession = cookieOf(confirmed);
+    assert.equal(await emailChangeModel.countDocuments({ user: user._id }), 0);
+    assert.equal((await api('auth/session', 'GET', undefined, originalSession)).status, 401);
+    assert.equal((await api('auth/session', 'GET', undefined, otherSession)).status, 401);
+    assert.equal((await api('auth/session', 'POST', { email: currentEmail, password })).status, 401);
+    assert.equal((await api('auth/session', 'POST', { email: newEmail, password })).status, 200);
+    assert.deepEqual(await (await api('auth/session', 'GET', undefined, newSession)).json(), { name: request.name, email: newEmail });
+    assert.equal((await api('users/me/email-change/verify', 'POST', verification, newSession)).status, 400);
+    assert.equal((await (await api('banks', 'GET', undefined, newSession)).json())[0]._id, bank._id);
+    assert.equal((await (await api('transactions?page=1&limit=10&period=all', 'GET', undefined, newSession)).json()).totalCount, 1);
+});
+
+test('expires email-change challenges, limits attempts and rejects an address taken during verification', async () => {
+    const email = 'retry-current@example.com';
+    const password = 'Y7!mR5q@';
+    const user = await userRegisterModel.create({ name: 'Retry User', email, password: await bcrypt.hash(password, 12) });
+    const cookie = cookieOf(await api('auth/session', 'POST', { email, password }));
+    const request = { name: 'Retry User', email: 'retry-new@example.com', confirmEmail: 'retry-new@example.com', password };
+    async function requestCodes() {
+        const response = await api('users/me/email-change', 'POST', request, cookie);
+        assert.equal(response.status, 200);
+        return { changeToken: (await response.json()).changeToken, currentCode: emailChangeCodes.get('current').code, newCode: emailChangeCodes.get('new').code };
+    }
+
+    const first = await requestCodes();
+    assert.equal((await api('users/me/email-change', 'POST', request, cookie)).status, 429);
+    const wrong = (Number(first.currentCode) + 1).toString().padStart(6, '0').slice(-6);
+    for (let attempt = 0; attempt < 5; attempt++) {
+        assert.equal((await api('users/me/email-change/verify', 'POST', { ...first, currentCode: wrong }, cookie)).status, 400);
+    }
+    assert.equal((await api('users/me/email-change/verify', 'POST', first, cookie)).status, 400);
+    await emailChangeModel.updateOne({ user: user._id }, { $set: { updatedAt: new Date(Date.now() - 61_000) } }, { timestamps: false });
+    const second = await requestCodes();
+    assert.equal((await api('users/me/email-change/verify', 'POST', first, cookie)).status, 400);
+    await emailChangeModel.updateOne({ user: user._id }, { $set: { expiresAt: new Date(Date.now() - 1000) } }, { timestamps: false });
+    assert.equal((await api('users/me/email-change/verify', 'POST', second, cookie)).status, 400);
+    const third = await requestCodes();
+    await userRegisterModel.create({ name: 'Another User', email: request.email, password: await bcrypt.hash(password, 12) });
+    assert.equal((await api('users/me/email-change/verify', 'POST', third, cookie)).status, 409);
+    assert.equal((await userRegisterModel.findById(user._id)).email, email);
+    assert.equal((await api('auth/session', 'GET', undefined, cookie)).status, 200);
 });

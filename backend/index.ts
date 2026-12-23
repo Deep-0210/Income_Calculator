@@ -11,13 +11,14 @@ import route from './Routes/Route';
 import { sessionModel } from './Models/Session';
 import { rateLimitModel } from './Models/RateLimit';
 import { bankModel } from './Models/Bank';
+import { emailChangeModel } from './Models/EmailChange';
 
 let databaseConnection: Promise<void> | undefined;
 async function connectDatabase(): Promise<void> {
     if (!databaseConnection) {
         databaseConnection = mongoose.connect(config.mongoUrl, { dbName: 'incomeManagement', serverSelectionTimeoutMS: 10_000 })
             .then(async () => {
-                await Promise.all([userRegisterModel.init(), userOtpModel.init(), userAmountModel.init(), sessionModel.init(), rateLimitModel.init(), bankModel.init()]);
+                await Promise.all([userRegisterModel.init(), userOtpModel.init(), userAmountModel.init(), sessionModel.init(), rateLimitModel.init(), bankModel.init(), emailChangeModel.init()]);
                 console.log('Database connected.');
             })
             .catch(error => {

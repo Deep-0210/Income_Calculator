@@ -5,7 +5,7 @@ import { matchesOtp, hashRegistrationToken, OTP_MAX_ATTEMPTS } from '../Security
 import { setSession } from '../Security/session';
 import { validateOtp } from '../Validation/SignUpValidation';
 
-const invalidOtp = 'Invalid or expired registration code. Request a new code and try again.';
+const invalidOtp = 'Invalid or expired registration code. Check your code or request a new one.';
 
 export async function verifyRegistration(req: Request, res: Response): Promise<void> {
     const { error, value } = validateOtp(req.body);

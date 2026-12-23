@@ -29,11 +29,11 @@ export function getSession(req: Request): { userId: string; sessionId: string } 
 	return undefined;
 }
 
-export async function setSession(req: Request, res: Response, userId: string): Promise<void> {
+export async function setSession(req: Request, res: Response, userId: string, version = 0): Promise<void> {
 	const previous = getSession(req);
 	if (previous) await sessionModel.deleteOne({ _id: previous.sessionId, user: previous.userId });
 	const expiresAt = new Date(Date.now() + SESSION_DURATION_SECONDS * 1000);
-	const session = await sessionModel.create({ user: userId, expiresAt });
+	const session = await sessionModel.create({ user: userId, expiresAt, version });
 	const token = jwt.sign({}, config.jwtSecret, {
 		...tokenOptions,
 		algorithm: 'HS256',

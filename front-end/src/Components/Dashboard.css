@@ -107,13 +107,14 @@
 
 .dashboard-profile-form {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-    align-items: end;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
     gap: 14px;
     padding: 0 22px 20px;
 }
 
 .dashboard-profile-actions {
+    grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -121,6 +122,24 @@
 
 .dashboard-profile-error {
     grid-column: 1 / -1;
+}
+
+.dashboard-profile-note,
+.dashboard-profile-address {
+    color: var(--app-muted);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.dashboard-profile-note {
+    grid-column: 1 / -1;
+}
+
+.dashboard-verification-code {
+    letter-spacing: 0.2em;
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
 }
 
 .dashboard-sign-out,
@@ -397,6 +416,7 @@
 .dashboard-form {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
     gap: 12px;
     padding: 0 22px 20px;
 }
@@ -562,6 +582,10 @@
     font-variant-numeric: tabular-nums;
 }
 
+.dashboard-form input.dashboard-input {
+    min-height: 46px;
+}
+
 .dashboard-form textarea {
     resize: vertical;
     min-height: 70px;
@@ -571,6 +595,7 @@
     font-size: 0.8125rem;
     color: var(--app-error);
     line-height: 1.5;
+    overflow-wrap: anywhere;
 }
 
 .dashboard-form-actions {
@@ -738,6 +763,88 @@
     color: var(--app-error);
     background: var(--app-error-background);
     border-color: var(--app-error-panel-border);
+}
+
+.dashboard-delete-dialog {
+    width: min(440px, calc(100% - 32px));
+    max-height: calc(100% - 32px);
+    margin: auto;
+    padding: 24px;
+    border: 1px solid var(--app-divider);
+    border-radius: 16px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: 0 20px 60px #00000040;
+    overflow: auto;
+}
+
+.dashboard-delete-dialog::backdrop {
+    background: #09141bb3;
+}
+
+.dashboard-delete-icon {
+    display: grid;
+    width: 48px;
+    height: 48px;
+    place-items: center;
+    margin-bottom: 16px;
+    border-radius: 12px;
+    background: var(--app-error-background);
+    color: var(--app-error);
+    font-size: 23px;
+}
+
+.dashboard-delete-dialog h2 {
+    margin-bottom: 8px;
+    font-size: 1.25rem;
+    font-weight: 700;
+}
+
+.dashboard-delete-dialog p {
+    color: var(--app-muted);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
+
+.dashboard-delete-details {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 18px 0 24px;
+    padding: 14px;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-background);
+    overflow-wrap: anywhere;
+}
+
+.dashboard-delete-details div {
+    min-width: 0;
+}
+
+.dashboard-delete-details span {
+    display: block;
+    margin-top: 4px;
+    color: var(--app-muted);
+    font-size: 0.8125rem;
+}
+
+.dashboard-delete-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 10px;
+}
+
+.dashboard-danger {
+    background: var(--app-error);
+    color: var(--app-action-text);
+}
+
+.dashboard-danger:hover:not(:disabled) {
+    background: var(--app-error);
+    filter: brightness(0.9);
 }
 
 .dashboard-table-state {
@@ -968,6 +1075,11 @@
 
 @media (max-width: 380px) {
     .dashboard-form {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dashboard-delete-actions {
+        display: grid;
         grid-template-columns: minmax(0, 1fr);
     }
 }

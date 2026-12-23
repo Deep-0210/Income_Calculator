@@ -24,7 +24,7 @@ const { sessionModel } = require('../dist/Models/Session');
 const { rateLimitModel } = require('../dist/Models/RateLimit');
 const { hashOtp, hashRegistrationToken } = require('../dist/Security/otp');
 const { validateAmount, validatePagination } = require('../dist/Validation/ValidateAddAmount');
-const { validateSignUpUser, validateLogin } = require('../dist/Validation/SignUpValidation');
+const { validateSignUpUser, validateLogin, validateEmailChange } = require('../dist/Validation/SignUpValidation');
 
 const origin = 'http://localhost:3004';
 const user = new Types.ObjectId();
@@ -81,17 +81,35 @@ test('validates amounts, dates, pagination and passwords', () => {
     assert.ok(validatePagination({ page: 1, limit: 101, month: 1, year: 2026 }).error);
     assert.equal(validatePagination({ page: '1', limit: '20', month: '1', year: '2026' }).error, undefined);
     assert.ok(validatePagination({ page: ['1', '2'], limit: '20', month: '1', year: '2026' }).error);
-    assert.ok(validateSignUpUser({ email, password: 'short1!' }).error);
-    assert.ok(validateSignUpUser({ email, password: 'a-long-secure-password' }).error);
-    assert.equal(validateSignUpUser({ name: ' Test User ', email, password: 'a-long-secure-password' }).value.name, 'Test User');
-    assert.ok(validateSignUpUser({ name: { $ne: null }, email, password: 'a-long-secure-password' }).error);
+    const credentials = { name: ' Test User ', email: 'ledger42@example.com', password: 'M7!k2Zq@' };
+    assert.equal(validateSignUpUser(credentials).error, undefined);
+    assert.equal(validateSignUpUser(credentials).value.name, 'Test User');
+    assert.ok(validateSignUpUser({ email, password: credentials.password }).error);
+    assert.ok(validateSignUpUser({ ...credentials, name: { $ne: null } }).error);
+    for (const [password, message] of [
+        ['A1!bcde', /at least 8/],
+        ['ab1!cdef', /uppercase/],
+        ['AB1!CDEF', /lowercase/],
+        ['Ab!cdefg', /number/],
+        ['Ab1cdefg', /special character/],
+        ['Ab1 cdef', /special character/],
+        ['Te.st!12', /name or email username/],
+        ['LEDger!1', /name or email username/],
+        ['Ab1!' + 'é'.repeat(35), /72 UTF-8 bytes/],
+    ]) {
+        assert.match(validateSignUpUser({ ...credentials, password }).error?.message ?? '', message);
+    }
+    assert.equal(validateSignUpUser({ ...credentials, password: 'Ab1!' + 'a'.repeat(68) }).error, undefined);
+    const emailChange = { name: 'Test User', email: 'new@example.com', confirmEmail: 'NEW@example.com', password: 'current-password' };
+    assert.equal(validateEmailChange(emailChange).error, undefined);
+    assert.ok(validateEmailChange({ ...emailChange, email: 'invalid-email', confirmEmail: 'invalid-email' }).error);
+    assert.ok(validateEmailChange({ ...emailChange, confirmEmail: 'typo@example.com' }).error);
     assert.equal(validateAmount({ ...validAmount, bankId }).value.bankId, bankId);
     assert.equal(validateAmount({ ...validAmount, bankId: null }).error, undefined);
     assert.equal(validatePagination({ page: 1, limit: 10, from: '2026-01-01', to: '2026-01-31', bankId, amountType: 'Credit', search: 'Salary' }).error, undefined);
     assert.ok(validatePagination({ page: 1, limit: 10, from: '2026-02-01', to: '2026-01-31' }).error);
     assert.ok(validatePagination({ page: 1, limit: 10, month: 1, year: 2026, from: '2026-01-01', to: '2026-01-31' }).error);
     assert.equal(validatePagination({ page: 1, limit: 10, period: 'all', bankId: 'none' }).error, undefined);
-    assert.ok(validateSignUpUser({ email, password: 'é'.repeat(37) }).error);
     assert.equal(validateLogin({ email, password: 'short1!' }).error, undefined);
     assert.ok(validateLogin({ email: { $ne: null }, password: 'short1!' }).error);
 });
