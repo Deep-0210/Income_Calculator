@@ -18,11 +18,14 @@ The application API uses the `/api/v1` prefix. Set the frontend API base URL to 
 | --- | --- | --- |
 | `GET` | `/health` | Service and database health |
 | `POST` | `/api/v1/auth/registrations` | Request a registration code |
+| `POST` | `/api/v1/auth/registrations/resend` | Request another code for an active registration challenge |
 | `POST` | `/api/v1/auth/registrations/verify` | Verify the code and create an account |
 | `POST` | `/api/v1/auth/session` | Sign in |
 | `GET` | `/api/v1/auth/session` | Read the authenticated session |
 | `DELETE` | `/api/v1/auth/session` | Sign out |
 | `PUT` | `/api/v1/users/me` | Update the signed-in user's display name |
+| `POST` | `/api/v1/users/me/email-change` | Reauthenticate and request verification codes at both email addresses |
+| `POST` | `/api/v1/users/me/email-change/verify` | Verify both codes and update the login email |
 | `GET` | `/api/v1/banks` | List the signed-in user's saved banks |
 | `POST` | `/api/v1/banks` | Add a bank name |
 | `GET` | `/api/v1/transactions?page=1&limit=10&month=1&year=2026` | List and summarize monthly transactions |
@@ -33,7 +36,7 @@ The application API uses the `/api/v1` prefix. Set the frontend API base URL to 
 
 Deploy the updated frontend and backend together because the API paths and transaction query parameters have changed. The frontend pages are `/`, `/sign-up`, `/verify-email`, and `/dashboard`; the previous verification and dashboard URLs redirect to their new paths.
 
-New registrations include a full name. Existing users can add or change their name from the profile control in the dashboard. Add a bank using `POST /api/v1/banks` with a `name`, then select the returned `_id` as `bankId` when creating or editing a transaction. Omit the bank or use `null` to create an unassigned transaction; `null` explicitly clears a bank on edit. Historical free-text bank names are automatically linked to each user's saved banks. Existing unassigned transactions remain accessible.
+New registrations include a full name. Existing users can edit their profile from the dashboard. Email changes require matching `email` and `confirmEmail` fields, the current password, and separate six-digit verification codes delivered to the current and new addresses. Codes expire after ten minutes, can be requested again after one minute, and are bound to the originating session. A successful email change rotates the session and invalidates prior sessions. Add a bank using `POST /api/v1/banks` with a `name`, then select the returned `_id` as `bankId` when creating or editing a transaction. Omit the bank or use `null` to create an unassigned transaction; `null` explicitly clears a bank on edit. Historical free-text bank names are automatically linked to each user's saved banks. Existing unassigned transactions remain accessible.
 
 Transaction filters support a monthly period (`month`, `year`), a custom inclusive date range (`from`, `to` in `YYYY-MM-DD` format), or `period=all`. Combine the period with optional `bankId` (a saved bank ID or `none`), `amountType` (`Debit` or `Credit`), and `search` (description text). For example, `/api/v1/transactions?page=1&limit=10&from=2026-01-01&to=2026-01-31&amountType=Debit`. Pagination and period totals apply to all matching transactions; all-time totals retain the selected bank, type, and description filters across dates.
 
@@ -42,7 +45,7 @@ Transaction filters support a monthly period (`month`, `year`), a custom inclusi
 - Set `JWT_ENCRYPT` to a securely generated secret in your deployment environment and use a MongoDB connection with appropriate access controls and TLS. Sessions expire after one hour and are revoked at logout. Clients must use the HttpOnly session cookie, and state-changing API requests must include an allowed Origin. Legacy local-storage tokens are invalidated.
 - Set `FRONTEND_ORIGINS` to the exact HTTPS frontend origins, and set `VITE_API_BASE_URL` to the HTTPS API URL. Host the frontend and API on the same site where possible to allow the default `SameSite=Lax` session cookie. For an explicitly cross-site HTTPS deployment, set `SESSION_COOKIE_SAME_SITE=none`; browser third-party-cookie restrictions can affect this deployment model.
 - Set `TRUST_PROXY_HOPS` only to the number of trusted reverse proxies in front of the API (Vercel defaults to one). Set `ADMIN_EMAIL` only if `/api/v1/admin/logs` is needed.
-- On startup, the backend creates a case-insensitive unique email index and expiration indexes. Resolve any pre-existing duplicate email records before starting the updated application. Older pending registration codes must be requested again. New passwords require at least 15 characters and must fit within bcrypt's 72-byte limit. Existing cost-10 bcrypt passwords are supported.
+- On startup, the backend creates a case-insensitive unique email index and expiration indexes. Resolve any pre-existing duplicate email records before starting the updated application. Older pending registration codes must be requested again. New passwords require at least 8 characters with uppercase and lowercase letters, a number and a special character, within bcrypt's 72-byte limit. Passwords cannot contain the user's name or email username (case-insensitive matching of fragments of at least three characters). Existing cost-10 bcrypt passwords are supported.
 - The frontend Vercel configuration sets SPA routing and security headers. For another static host, configure the equivalent routing and headers.
 
 ## Verification

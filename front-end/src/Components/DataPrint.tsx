@@ -1,4 +1,4 @@
-import { FormEvent, ReactNode, useEffect, useState } from 'react';
+import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { LuArrowDownLeft, LuArrowUpRight, LuChevronLeft, LuChevronRight, LuCircleAlert, LuLoaderCircle, LuPencil, LuReceiptText, LuTrash2, LuWallet } from 'react-icons/lu';
 import { apiRequest, errorMessage } from '../Service/Service';
@@ -48,7 +48,7 @@ function FilterPanel({ banks, onApply }: { banks: Bank[]; onApply: (filters: Fil
 
     function apply(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (draft.mode === 'range' && (!draft.from || !draft.to || draft.from > draft.to)) {
+        if (draft.mode === 'range' && (!event.currentTarget.checkValidity() || !draft.from || !draft.to || draft.from > draft.to)) {
             setError('Choose a valid start and end date.');
             return;
         }
@@ -64,7 +64,7 @@ function FilterPanel({ banks, onApply }: { banks: Bank[]; onApply: (filters: Fil
     }
 
     return (
-        <form className="dashboard-filter-panel" aria-label="Transaction filters" onSubmit={apply}>
+        <form className="dashboard-filter-panel" aria-label="Transaction filters" onSubmit={apply} noValidate>
             <div className="dashboard-field">
                 <label htmlFor="filter-period">Period</label>
                 <select id="filter-period" className="dashboard-input" value={draft.mode} onChange={event => { setDraft(current => ({ ...current, mode: event.target.value as PeriodMode })); setError(''); }}>
@@ -98,7 +98,7 @@ function FilterPanel({ banks, onApply }: { banks: Bank[]; onApply: (filters: Fil
             <div className="dashboard-field">
                 <label htmlFor="filter-bank">Bank</label>
                 <select id="filter-bank" className="dashboard-input" value={draft.bankId} onChange={event => setDraft(current => ({ ...current, bankId: event.target.value }))}>
-                    <option value="">All banks</option><option value="none">No bank</option>
+                    <option value="">All banks</option>
                     {banks.map(bank => <option key={bank._id} value={bank._id}>{bank.name}</option>)}
                 </select>
             </div>
@@ -143,6 +143,42 @@ function SummaryCard({ kind, label, totalLabel, value, total }: { kind: 'balance
     );
 }
 
+function DeleteConfirmation({ entry, onCancel, onConfirm, disabled }: { entry: AmountEntry; onCancel: () => void; onConfirm: () => void; disabled: boolean }) {
+    const dialog = useRef<HTMLDialogElement>(null);
+    const income = entry.amountType === 'Credit';
+
+    useEffect(() => {
+        const element = dialog.current;
+        if (!element) return;
+        element.showModal();
+        return () => { if (element.open) element.close(); };
+    }, []);
+
+    function cancel() {
+        dialog.current?.close();
+        onCancel();
+    }
+
+    return (
+        <dialog ref={dialog} className="dashboard-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-transaction-title" aria-describedby="delete-transaction-description delete-transaction-details" onCancel={event => { event.preventDefault(); cancel(); }}>
+            <div className="dashboard-delete-icon"><LuTrash2 aria-hidden="true" /></div>
+            <h2 id="delete-transaction-title">Delete transaction?</h2>
+            <p id="delete-transaction-description">This transaction will be permanently deleted.</p>
+            <div id="delete-transaction-details" className="dashboard-delete-details">
+                <div>
+                    <strong>{entry.description?.trim() || (income ? 'Income' : 'Expense')}</strong>
+                    <span>{formatDate(entry.date)}{entry.bankName?.trim() && ` · ${entry.bankName.trim()}`}</span>
+                </div>
+                <strong className="dashboard-transaction-amount" data-type={income ? 'income' : 'expense'}>{income ? '+' : '−'}{numberFormat.format(entry.amount)}</strong>
+            </div>
+            <div className="dashboard-delete-actions">
+                <button type="button" className="dashboard-secondary" autoFocus onClick={cancel}>Cancel</button>
+                <button type="button" className="dashboard-primary dashboard-danger" disabled={disabled} onClick={() => { dialog.current?.close(); onConfirm(); }}>Delete transaction</button>
+            </div>
+        </dialog>
+    );
+}
+
 export default function DataPrint({ profileName, banks, refresh, onEdit, onDelete, disabled, children }: DataPrintProps) {
     const [filters, setFilters] = useState<Filters>(defaultFilters);
     const [page, setPage] = useState(1);
@@ -152,6 +188,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
     const [loading, setLoading] = useState(true);
     const [failure, setFailure] = useState('');
     const [deleting, setDeleting] = useState<string | null>(null);
+    const [pendingDelete, setPendingDelete] = useState<AmountEntry | null>(null);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -205,7 +242,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
     const hasExtraFilters = Boolean(filters.bankId || filters.amountType || filters.search);
     const periodLabel = filters.mode === 'month' ? `${months[filters.month - 1].label} ${filters.year}`
         : filters.mode === 'range' ? `${formatDate(filters.from)} – ${formatDate(filters.to)}` : 'All dates';
-    const activeBank = filters.bankId === 'none' ? 'No bank' : banks.find(bank => bank._id === filters.bankId)?.name;
+    const activeBank = banks.find(bank => bank._id === filters.bankId)?.name;
     const activeDetails = [periodLabel, activeBank, filters.amountType === 'Credit' ? 'Income' : filters.amountType === 'Debit' ? 'Expense' : '', filters.search ? `Search: ${filters.search}` : ''].filter(Boolean).join(' · ');
     const periodTitle = filters.mode === 'month' ? 'Monthly' : filters.mode === 'range' ? 'Period' : 'Total';
 
@@ -261,7 +298,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
                                             <td className="dashboard-transaction-controls">
                                                 <div className="dashboard-row-actions">
                                                     <button type="button" disabled={busy} aria-label="Edit" title="Edit transaction" onClick={() => onEdit(entry)}><LuPencil aria-hidden="true" /></button>
-                                                    <button type="button" disabled={busy} aria-label={deleting === entry._id ? 'Deleting transaction' : 'Delete'} title="Delete transaction" className="dashboard-delete" onClick={() => deleteEntry(entry._id)}>
+                                                    <button type="button" disabled={busy} aria-label={deleting === entry._id ? 'Deleting transaction' : 'Delete'} title="Delete transaction" className="dashboard-delete" onClick={() => setPendingDelete(entry)}>
                                                         {deleting === entry._id ? <LuLoaderCircle className="dashboard-spinner" aria-hidden="true" /> : <LuTrash2 aria-hidden="true" />}
                                                     </button>
                                                 </div>
@@ -287,6 +324,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
                     </>}
                 </section>
             </div>
+            {pendingDelete && <DeleteConfirmation entry={pendingDelete} disabled={busy} onCancel={() => setPendingDelete(null)} onConfirm={() => { setPendingDelete(null); void deleteEntry(pendingDelete._id); }} />}
         </>
     );
 }

@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { config } from '../Config/config';
+import { emailChangeOtpEmail, registrationOtpEmail } from '../Email/registrationOtp';
 
 export const OTP_LIFETIME_MS = 10 * 60 * 1000;
 export const OTP_RESEND_MS = 60 * 1000;
@@ -18,13 +19,13 @@ export function hashRegistrationToken(token: string): string {
     return createHash('sha256').update(token).digest('hex');
 }
 
-export function hashOtp(email: string, otp: string): string {
-    return createHmac('sha256', config.jwtSecret).update(`registration-otp:${email}:${otp}`).digest('hex');
+export function hashOtp(email: string, otp: string, purpose = 'registration-otp'): string {
+    return createHmac('sha256', config.jwtSecret).update(`${purpose}:${email}:${otp}`).digest('hex');
 }
 
-export function matchesOtp(email: string, otp: string, expectedHash: string): boolean {
+export function matchesOtp(email: string, otp: string, expectedHash: string, purpose = 'registration-otp'): boolean {
     if (!/^[a-f0-9]{64}$/i.test(expectedHash)) return false;
-    return timingSafeEqual(Buffer.from(hashOtp(email, otp), 'hex'), Buffer.from(expectedHash, 'hex'));
+    return timingSafeEqual(Buffer.from(hashOtp(email, otp, purpose), 'hex'), Buffer.from(expectedHash, 'hex'));
 }
 
 export function canSendOtp(): boolean {
@@ -65,11 +66,23 @@ export function createOtpTransport() {
 }
 
 export async function sendOtp(email: string, otp: string): Promise<void> {
+    const message = registrationOtpEmail(otp, OTP_LIFETIME_MS / 60_000);
     const transport = createOtpTransport();
     await transport.sendMail({
         from: config.emailFrom,
         to: email,
         subject: config.emailSubject,
-        text: `Your registration code is ${otp}. It expires in 10 minutes. If you did not request this code, you can ignore this email.`,
+        ...message,
+    });
+}
+
+export async function sendEmailChangeCode(email: string, otp: string, destination: 'current' | 'new'): Promise<void> {
+    const message = emailChangeOtpEmail(otp, OTP_LIFETIME_MS / 60_000, destination);
+    const transport = createOtpTransport();
+    await transport.sendMail({
+        from: config.emailFrom,
+        to: email,
+        subject: destination === 'current' ? 'Income Calculator | Confirm your email change' : 'Income Calculator | Verify your new email',
+        ...message,
     });
 }

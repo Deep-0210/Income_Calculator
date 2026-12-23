@@ -19,6 +19,7 @@ export interface SessionResponse extends MessageResponse {
 export interface PendingRegistration {
     email: string;
     registrationToken: string;
+    requestedAt: number;
 }
 
 export interface AmountFormValues {

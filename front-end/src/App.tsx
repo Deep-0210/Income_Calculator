@@ -10,9 +10,23 @@ import { PendingRegistration, UserProfile } from './Components/Types/Type';
 import { apiRequest } from './Service/Service';
 import { ThemeContext, useThemePreference } from './Theme';
 
+const registrationStorageKey = 'income-calculator-pending-registration';
+
+function readRegistration(): PendingRegistration | null {
+    try {
+        const raw = window.sessionStorage.getItem(registrationStorageKey);
+        if (!raw) return null;
+        const value = JSON.parse(raw);
+        if (typeof value.email === 'string' && typeof value.registrationToken === 'string' && /^[a-f0-9]{64}$/i.test(value.registrationToken)
+            && typeof value.requestedAt === 'number' && Date.now() - value.requestedAt < 10 * 60_000) return value;
+        window.sessionStorage.removeItem(registrationStorageKey);
+    } catch { /* Session storage may be unavailable. */ }
+    return null;
+}
+
 export default function App() {
     const themePreference = useThemePreference();
-    const [registration, setRegistration] = useState<PendingRegistration | null>(null);
+    const [registration, setRegistration] = useState<PendingRegistration | null>(readRegistration);
     const [user, setUser] = useState<UserProfile | null | undefined>(undefined);
 
     useEffect(() => {
@@ -22,7 +36,7 @@ export default function App() {
         const expireSession = () => setUser(null);
         window.addEventListener('session-expired', expireSession);
         apiRequest<UserProfile>('auth/session', { signal: controller.signal, authenticated: false })
-            .then(profile => { if (!controller.signal.aborted) setUser(profile); })
+            .then(profile => { if (!controller.signal.aborted) { updateRegistration(null); setUser(profile); } })
             .catch(() => { if (!controller.signal.aborted) setUser(null); });
         return () => {
             controller.abort();
@@ -30,8 +44,16 @@ export default function App() {
         };
     }, []);
 
+    function updateRegistration(pending: PendingRegistration | null) {
+        setRegistration(pending);
+        try {
+            if (pending) window.sessionStorage.setItem(registrationStorageKey, JSON.stringify(pending));
+            else window.sessionStorage.removeItem(registrationStorageKey);
+        } catch { /* Session storage may be unavailable. */ }
+    }
+
     function onAuthenticated(profile: UserProfile) {
-        setRegistration(null);
+        updateRegistration(null);
         setUser(profile);
     }
 
@@ -42,9 +64,9 @@ export default function App() {
             <BrowserRouter>
                 <Routes>
                     <Route path="/" element={user ? <Navigate to="/dashboard" replace /> : <LogIn onAuthenticated={onAuthenticated} />} />
-                    <Route path="/sign-up" element={user ? <Navigate to="/dashboard" replace /> : <SignUp onRegistration={setRegistration} />} />
-                    <Route path="/verify-email" element={user ? <Navigate to="/dashboard" replace /> : <CheckOtp registration={registration} onAuthenticated={onAuthenticated} onCancel={() => setRegistration(null)} />} />
-                    <Route path="/dashboard" element={user ? <UserMainPage profile={user} onProfileChange={profile => setUser(current => current?.email === profile.email ? profile : current)} onLogout={() => setUser(null)} /> : <Navigate to="/" replace />} />
+                    <Route path="/sign-up" element={user ? <Navigate to="/dashboard" replace /> : registration ? <Navigate to="/verify-email" replace /> : <SignUp onRegistration={updateRegistration} />} />
+                    <Route path="/verify-email" element={user ? <Navigate to="/dashboard" replace /> : <CheckOtp registration={registration} onRegistration={updateRegistration} onAuthenticated={onAuthenticated} onCancel={() => updateRegistration(null)} />} />
+                    <Route path="/dashboard" element={user ? <UserMainPage profile={user} onProfileChange={profile => setUser(current => current?.email === user.email ? profile : current)} onLogout={() => setUser(null)} /> : <Navigate to="/" replace />} />
                     <Route path="/userPage" element={<Navigate to="/dashboard" replace />} />
                     <Route path="/check-otp" element={<Navigate to="/verify-email" replace />} />
                     <Route path="*" element={<Navigate to="/" replace />} />

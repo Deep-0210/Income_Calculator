@@ -13,7 +13,7 @@ process.env.Mail_Email = 'sender@gmail.com';
 process.env.Mail_Secret = 'abcd efgh ijkl mnop';
 process.env.Mail_Subject = 'Verify your registration';
 
-const { canSendOtp, sendOtp } = require('../dist/Security/otp');
+const { canSendOtp, sendOtp, sendEmailChangeCode } = require('../dist/Security/otp');
 
 test('sends registration codes through Gmail using the configured account and subject', async t => {
     const send = t.mock.fn(async () => {});
@@ -35,4 +35,28 @@ test('sends registration codes through Gmail using the configured account and su
     assert.equal(message.to, 'recipient@example.com');
     assert.equal(message.subject, 'Verify your registration');
     assert.match(message.text, /012345/);
+    assert.match(message.text, /expires in 10 minutes/);
+    assert.match(message.html, /Income Calculator/);
+    assert.match(message.html, /Verify your email/);
+    assert.match(message.html, />012345</);
+    assert.match(message.html, /Expires in 10 minutes/);
+    assert.match(message.html, /Never share your verification code/);
+    await assert.rejects(sendOtp('recipient@example.com', '<bad-code>'), /Invalid registration code/);
+    assert.equal(send.mock.callCount(), 1);
+});
+
+test('sends distinct email-change verification templates to each address', async t => {
+    const send = t.mock.fn(async () => {});
+    t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: send }));
+    await sendEmailChangeCode('old@example.com', '012345', 'current');
+    await sendEmailChangeCode('new@example.com', '654321', 'new');
+    const [current, proposed] = send.mock.calls.map(call => call.arguments[0]);
+    assert.equal(current.to, 'old@example.com');
+    assert.equal(proposed.to, 'new@example.com');
+    assert.match(current.subject, /Confirm your email change/);
+    assert.match(proposed.subject, /Verify your new email/);
+    assert.match(current.html, />012345</);
+    assert.match(proposed.html, />654321</);
+    assert.match(current.text, /only if you initiated the change/);
+    assert.match(proposed.text, /confirm that you own the new email address/);
 });

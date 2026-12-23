@@ -1,56 +1,116 @@
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useFormik } from 'formik';
 import * as yup from 'yup';
-import { toast } from 'react-toastify';
+import { LuArrowLeft, LuArrowRight, LuCircleAlert, LuClock3, LuLoaderCircle, LuMail, LuMailCheck } from 'react-icons/lu';
 import { apiRequest, errorMessage } from '../Service/Service';
 import { SessionResponse, PendingRegistration, UserProfile } from './Types/Type';
-import ThemeToggle from '../Theme';
+import AuthLayout from './AuthLayout';
 
 interface CheckOtpProps {
     registration: PendingRegistration | null;
+    onRegistration: (registration: PendingRegistration) => void;
     onAuthenticated: (profile: UserProfile) => void;
     onCancel: () => void;
 }
 
-export default function CheckOtp({ registration, onAuthenticated, onCancel }: CheckOtpProps) {
+export default function CheckOtp({ registration, onRegistration, onAuthenticated, onCancel }: CheckOtpProps) {
     const navigate = useNavigate();
+    const [now, setNow] = useState(Date.now);
+    const [resending, setResending] = useState(false);
+    const [notice, setNotice] = useState('');
+
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+
     const form = useFormik({
         initialValues: { otp: '' },
+        validateOnBlur: false,
         validationSchema: yup.object({ otp: yup.string().matches(/^\d{6}$/, 'Enter a six-digit code').required('Code is required') }),
-        onSubmit: async ({ otp }) => {
+        onSubmit: async ({ otp }, { setStatus }) => {
             if (!registration) return;
+            setStatus(undefined);
             try {
-                const result = await apiRequest<SessionResponse>('auth/registrations/verify', { method: 'POST', body: { ...registration, otp }, authenticated: false });
+                const result = await apiRequest<SessionResponse>('auth/registrations/verify', { method: 'POST', body: { email: registration.email, registrationToken: registration.registrationToken, otp }, authenticated: false });
                 onAuthenticated(result.user);
                 navigate('/dashboard', { replace: true });
             } catch (error) {
-                toast.error(errorMessage(error));
+                setStatus(errorMessage(error));
             }
         },
     });
     if (!registration) return <Navigate to="/sign-up" replace />;
 
+    const codeError = form.submitCount > 0 && form.errors.otp;
+    const resendWait = Math.max(0, Math.ceil((registration.requestedAt + 60_000 - now) / 1000));
+    const expired = now >= registration.requestedAt + 10 * 60_000;
+
+    async function resend() {
+        if (!registration || resendWait || expired || resending || form.isSubmitting) return;
+        setResending(true);
+        setNotice('');
+        form.setStatus(undefined);
+        try {
+            await apiRequest('auth/registrations/resend', { method: 'POST', body: { email: registration.email, registrationToken: registration.registrationToken }, authenticated: false });
+            const requestedAt = Date.now();
+            setNow(requestedAt);
+            onRegistration({ ...registration, requestedAt });
+            form.resetForm();
+            setNotice('If your registration is eligible, a new code has been sent. Check your inbox.');
+        } catch (error) {
+            form.setStatus(errorMessage(error));
+        } finally {
+            setResending(false);
+        }
+    }
+
     return (
-        <div className="signUpCard min-h-screen">
-            <header className="flex flex-wrap items-center justify-between gap-3 p-3.5">
-                <h1 className="text-3xl font-semibold headingText">Calculate Your Spent</h1>
-                <ThemeToggle />
-            </header>
-            <div className="app-card mt-32 border-2 w-[400px] max-w-[calc(100%-2rem)] pb-5 rounded-lg mx-auto">
-                <form onSubmit={form.handleSubmit}>
-                    <p className="p-3 text-lg text-center">If your registration is eligible, a code was sent to <strong className="break-all">{registration.email}</strong>.</p>
-                    <p className="px-5 text-sm text-center">Codes expire after 10 minutes. Wait at least one minute before requesting another.</p>
-                    <div className="mt-5 px-5">
-                        <label htmlFor="otp" className="block text-sm font-semibold mb-1">Registration code</label>
-                        <input type="text" id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} required className="app-input rounded-lg px-2 h-8 w-full" {...form.getFieldProps('otp')} />
-                        {form.touched.otp && form.errors.otp && <p role="alert" className="app-error font-semibold text-sm">{form.errors.otp}</p>}
-                    </div>
-                    <div className="mt-5 flex justify-center items-center gap-4">
-                        <button type="submit" disabled={form.isSubmitting} className="app-action rounded-lg py-2 px-3">{form.isSubmitting ? 'Verifying...' : 'Submit'}</button>
-                        <Link to="/sign-up" onClick={onCancel} className="underline">Request a new code</Link>
-                    </div>
-                </form>
+        <AuthLayout>
+            <div className="auth-verify-icon"><LuMailCheck aria-hidden="true" /></div>
+            <div className="auth-heading auth-verify-heading">
+                <h1 id="auth-heading">Verify your email</h1>
+                <p>Enter the six-digit registration code from your inbox to finish creating your account.</p>
             </div>
-        </div>
+            <div className="auth-verify-recipient">
+                <LuMail aria-hidden="true" />
+                <div>
+                    <span>Verification email</span>
+                    <strong>{registration.email}</strong>
+                </div>
+            </div>
+            <form className="auth-form" onSubmit={form.handleSubmit} noValidate aria-busy={form.isSubmitting}>
+                <div className="auth-field">
+                    <label htmlFor="otp">Registration code</label>
+                    <input
+                        {...form.getFieldProps('otp')}
+                        id="otp" type="text" inputMode="numeric" autoComplete="one-time-code"
+                        autoCapitalize="none" spellCheck={false} placeholder="••••••" required autoFocus
+                        className="auth-otp-input" readOnly={form.isSubmitting || resending}
+                        aria-invalid={!!codeError} aria-describedby={codeError ? 'otp-hint otp-error' : 'otp-hint'}
+                        onChange={event => {
+                            form.setStatus(undefined);
+                            void form.setFieldValue('otp', event.target.value.replace(/[^0-9]/g, '').slice(0, 6));
+                        }}
+                    />
+                    <p id="otp-hint" className="auth-verify-expiry"><LuClock3 aria-hidden="true" />Code expires 10 minutes after it was requested.</p>
+                    {codeError && <p id="otp-error" role="alert" className="auth-field-error">{codeError}</p>}
+                </div>
+                {typeof form.status === 'string' && (
+                    <div className="auth-submit-error" role="alert"><LuCircleAlert aria-hidden="true" /><span>{form.status}</span></div>
+                )}
+                <button type="submit" disabled={form.isSubmitting || resending || expired} className="auth-submit">
+                    {form.isSubmitting ? <><LuLoaderCircle aria-hidden="true" className="auth-spinner" />Verifying...</> : <>Verify email<LuArrowRight aria-hidden="true" /></>}
+                </button>
+            </form>
+            <div className="auth-verify-help">
+                <h2>Didn't receive the code?</h2>
+                <p>{expired ? 'Your verification request has expired. Return to signup to start again.' : 'Check your spam or junk folder, or request another code.'}</p>
+                {!expired && <button type="button" className="auth-resend-button" disabled={resending || form.isSubmitting || resendWait > 0} onClick={resend}>{resending ? 'Sending code...' : resendWait > 0 ? `Resend code in ${resendWait}s` : 'Resend code'}</button>}
+                {notice && <p className="auth-resend-notice" role="status">{notice}</p>}
+                <Link to="/sign-up" onClick={onCancel}><LuArrowLeft aria-hidden="true" />{expired ? 'Return to signup' : 'Change email or restart signup'}</Link>
+            </div>
+        </AuthLayout>
     );
 }

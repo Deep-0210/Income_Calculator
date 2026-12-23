@@ -5,9 +5,15 @@ import { clearSession, getSession } from '../Security/session';
 
 export async function validateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
     const session = getSession(req);
-    const active = session && await sessionModel.exists({ _id: session.sessionId, user: session.userId, expiresAt: { $gt: new Date() } });
-    const user = active && session ? await userRegisterModel.findById(session.userId).select('email name').lean() : null;
-    if (!user) {
+    const user = session ? await userRegisterModel.findById(session.userId).select('email name sessionVersion').lean() : null;
+    const version = user?.sessionVersion ?? 0;
+    const active = user && session && await sessionModel.exists({
+        _id: session.sessionId,
+        user: session.userId,
+        expiresAt: { $gt: new Date() },
+        ...(version === 0 ? { $or: [{ version: 0 }, { version: { $exists: false } }] } : { version }),
+    });
+    if (!user || !session || !active) {
         clearSession(res);
         res.status(401).json({ Message: 'Unauthorized Access' });
         return;
@@ -15,5 +21,6 @@ export async function validateToken(req: Request, res: Response, next: NextFunct
     res.locals.userId = user._id;
     res.locals.userEmail = user.email;
     res.locals.userName = user.name ?? '';
+    res.locals.sessionId = session.sessionId;
     next();
 }

@@ -10,7 +10,7 @@ export default function SignUp({ onRegistration }: { onRegistration: (registrati
             method: 'POST', body: values, authenticated: false,
         });
         if (!/^[a-f0-9]{64}$/i.test(result.registrationToken)) throw new ApiError('The server returned an invalid registration response.', 500);
-        onRegistration({ email: values.email, registrationToken: result.registrationToken });
+        onRegistration({ email: values.email, registrationToken: result.registrationToken, requestedAt: Date.now() });
         navigate('/verify-email');
     }
     return <CredentialsForm registration onSubmit={register} />;

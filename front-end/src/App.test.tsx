@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import App from './App';
 
@@ -10,6 +10,7 @@ function json(data: unknown, status = 200) {
 
 beforeEach(() => {
     window.history.replaceState({}, '', '/');
+    window.sessionStorage.clear();
     const storage = new Map<string, string>([['token', 'legacy-token']]);
     vi.stubGlobal('localStorage', {
         getItem: (key: string) => storage.get(key) ?? null,
@@ -88,7 +89,10 @@ test('uses the transaction collection and item routes when creating, editing and
         if (path === '/api/v1/auth/session' && options?.method === 'GET') return json({ name: 'Test User', email: 'user@example.com' });
         if (path === '/api/v1/banks') {
             if (options?.method === 'GET') return json([sbi]);
-            if (options?.method === 'POST') return json(hdfc, 201);
+            if (options?.method === 'POST') {
+                if (JSON.parse(String(options.body)).name.toLowerCase() === 'sbi') return json({ Message: 'A bank with this name already exists.' }, 409);
+                return json(hdfc, 201);
+            }
         }
         if (path === '/api/v1/transactions') {
             if (options?.method === 'GET') return json({ ...emptyAmounts, UserAllDAta: [entry], length: 1 });
@@ -107,30 +111,59 @@ test('uses the transaction collection and item routes when creating, editing and
     expect(bankSelect.tagName).toBe('SELECT');
     await waitFor(() => expect(bankSelect).toBeEnabled());
     expect(bankSelect).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
+    expect(await screen.findByText('Amount is required')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add bank' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Add bank' }));
+    fireEvent.change(screen.getByLabelText('Bank name'), { target: { value: 'sbi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save bank' }));
+    expect(await screen.findByText('A bank with this name already exists.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save bank' })).toBeEnabled());
     fireEvent.change(screen.getByLabelText('Bank name'), { target: { value: 'HDFC' } });
+    expect(screen.queryByText('A bank with this name already exists.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save bank' }));
     await waitFor(() => expect(bankSelect).toHaveValue(hdfc._id));
-    fireEvent.change(screen.getByLabelText('Amount', { exact: true }), { target: { value: '100' } });
+    const amountInput = screen.getByLabelText('Amount', { exact: true });
+    fireEvent.change(amountInput, { target: { value: '0' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Income' }));
     fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-01-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
+    expect(await screen.findByText('Enter at least 0.01')).toBeInTheDocument();
+    expect(amountInput).toHaveAttribute('aria-invalid', 'true');
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/transactions$/), expect.objectContaining({ method: 'POST' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add transaction' })).toBeEnabled());
+    fireEvent.change(amountInput, { target: { value: '100' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/transactions$/), expect.objectContaining({ method: 'POST', body: JSON.stringify({ amount: 100, amountType: 'Credit', bankId: hdfc._id, description: '', amountDate: '2026-01-15' }) })));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(bankSelect).toHaveValue(sbi._id);
-    fireEvent.change(screen.getByLabelText('Amount', { exact: true }), { target: { value: '30' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(amountInput).toHaveFocus();
+    fireEvent.change(amountInput, { target: { value: '30' } });
+    fireEvent.submit(amountInput.closest('form')!);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/api/v1/transactions/${id}`), expect.objectContaining({ method: 'PUT', body: JSON.stringify({ amount: 30, amountType: 'Debit', bankId: sbi._id, description: 'Sample expense', amountDate: '2026-01-15' }) })));
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Add transaction' })).toBeEnabled());
     expect(screen.getByLabelText('Amount', { exact: true })).toHaveValue('');
     expect(screen.getByRole('radio', { name: 'Expense' })).not.toBeChecked();
     expect(bankSelect).toHaveValue('');
+    expect(screen.getByRole('heading', { name: 'New transaction' })).toHaveFocus();
+    screen.getByRole('button', { name: 'Add bank' }).focus();
+    expect(amountInput).toHaveAttribute('aria-invalid', 'false');
+    expect(screen.queryByText('Amount is required')).not.toBeInTheDocument();
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete transaction?' });
+    expect(within(dialog).getByText('Sample expense')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining(`/api/v1/transactions/${id}`), expect.objectContaining({ method: 'DELETE' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(screen.getByText('Sample expense')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining(`/api/v1/transactions/${id}`), expect.objectContaining({ method: 'DELETE' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Delete transaction' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/api/v1/transactions/${id}`), expect.objectContaining({ method: 'DELETE' })));
 });
 
@@ -146,10 +179,15 @@ test('applies bank, type, search and custom date filters to the transaction API 
     render(<App />);
     await screen.findByText('No records for this month.');
     fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'range' } });
+    fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-01-31' } });
+    fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-01-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    expect(screen.getByText('Choose a valid start and end date.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-01-01' } });
     fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-01-31' } });
     const bankFilter = screen.getByLabelText('Bank', { exact: true });
     await waitFor(() => expect(bankFilter).toHaveTextContent('SBI'));
+    expect(within(bankFilter).getAllByRole('option').map(option => option.textContent)).toEqual(['All banks', 'SBI']);
     fireEvent.change(bankFilter, { target: { value: bank._id } });
     fireEvent.change(screen.getByLabelText('Type', { exact: true }), { target: { value: 'Debit' } });
     fireEvent.change(screen.getByLabelText('Search description'), { target: { value: 'Groceries' } });
@@ -178,6 +216,58 @@ test('allows an existing user to add a missing name and updates the displayed pr
     fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
     await screen.findByText('Welcome, Existing User');
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/users/me'), expect.objectContaining({ method: 'PUT', body: JSON.stringify({ name: 'Existing User' }) }));
+});
+
+test('requires password and both email codes before changing the displayed login email', async () => {
+    const original = { name: 'Test User', email: 'current@example.com' };
+    const updated = { name: 'Updated User', email: 'new@example.com' };
+    const changeToken = 'b'.repeat(64);
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+        if (url.endsWith('/api/v1/auth/session')) return json(original);
+        if (url.includes('/api/v1/transactions?')) return json(emptyAmounts);
+        if (url.endsWith('/api/v1/banks')) return json([]);
+        if (url.endsWith('/api/v1/users/me/email-change')) return json({ changeToken });
+        if (url.endsWith('/api/v1/users/me/email-change/verify')) {
+            const body = JSON.parse(String(options?.body));
+            return body.currentCode === '012345' && body.newCode === '654321' ? json(updated) : json({ Message: 'Invalid or expired verification codes.' }, 400);
+        }
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: updated.name } });
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: updated.email } });
+    const send = screen.getByRole('button', { name: 'Send verification codes' });
+    fireEvent.click(send);
+    expect(await screen.findByText('Enter your current password')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/api/v1/users/me/email-change'), expect.anything());
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'current-password' } });
+    const confirmEmail = screen.getByLabelText('Confirm new email address');
+    fireEvent.change(confirmEmail, { target: { value: 'typo@example.com' } });
+    fireEvent.click(send);
+    expect(await screen.findByText('Re-enter the same new email address')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/api/v1/users/me/email-change'), expect.anything());
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.change(confirmEmail, { target: { value: updated.email.toUpperCase() } });
+    fireEvent.click(send);
+    const currentCode = await screen.findByLabelText('Current email code');
+    const newCode = screen.getByLabelText('New email code');
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/users/me/email-change'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: updated.name, email: updated.email, confirmEmail: updated.email, password: 'current-password' }) }));
+    expect(screen.getByRole('button', { name: 'Edit profile' })).toHaveTextContent(original.email);
+    expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument();
+    fireEvent.change(currentCode, { target: { value: '012 345' } });
+    fireEvent.change(newCode, { target: { value: '111111' } });
+    const verify = screen.getByRole('button', { name: 'Verify and update email' });
+    fireEvent.click(verify);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid or expired verification codes.');
+    await waitFor(() => expect(verify).toBeEnabled());
+    fireEvent.change(newCode, { target: { value: '654321' } });
+    fireEvent.click(verify);
+    await screen.findByText('Welcome, Updated User');
+    expect(screen.getByRole('button', { name: 'Edit profile' })).toHaveTextContent(updated.email);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/users/me/email-change/verify'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ changeToken, currentCode: '012345', newCode: '654321' }) }));
 });
 
 test('shows accessible field errors, toggles password visibility and displays rejected sign-ins in the form', async () => {
@@ -213,10 +303,13 @@ test('shows accessible field errors, toggles password visibility and displays re
 test('registration sends the password only once and verifies the code using its challenge token', async () => {
     window.history.replaceState({}, '', '/sign-up');
     const registrationToken = 'a'.repeat(64);
-    const fetchMock = vi.fn(async (url: string) => {
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
         if (url.endsWith('/api/v1/auth/session')) return json({ Message: 'Unauthorized Access' }, 401);
         if (url.endsWith('/api/v1/auth/registrations')) return json({ Message: 'Code requested', registrationToken });
-        if (url.endsWith('/api/v1/auth/registrations/verify')) return json({ Message: 'Success', user: { name: 'New User', email: 'user@example.com' } }, 201);
+        if (url.endsWith('/api/v1/auth/registrations/verify')) {
+            if (JSON.parse(String(options?.body)).otp !== '012345') return json({ Message: 'Invalid or expired registration code.' }, 400);
+            return json({ Message: 'Success', user: { name: 'New User', email: 'ledger42@example.com' } }, 201);
+        }
         if (url.includes('/api/v1/transactions?')) return json(emptyAmounts);
         if (url.endsWith('/api/v1/banks')) return json([]);
         return json({ Message: 'Route not found' }, 404);
@@ -224,17 +317,88 @@ test('registration sends the password only once and verifies the code using its 
     vi.stubGlobal('fetch', fetchMock);
     render(<App />);
     await screen.findByRole('button', { name: 'Send verification code' });
+    const checklist = screen.getByRole('list', { name: 'Password requirements' });
+    const requirements = within(checklist).getAllByRole('listitem');
+    expect(requirements).toHaveLength(7);
+    for (const requirement of requirements) expect(requirement).toHaveAttribute('data-met', 'false');
     fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'New User' } });
-    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'user@example.com' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a-long-secure-password' } });
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'ledger42@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'A' } });
+    expect(within(checklist).getByText('One uppercase letter').closest('li')).toHaveAttribute('data-met', 'true');
+    expect(within(checklist).getByText('At least 8 characters').closest('li')).toHaveAttribute('data-met', 'false');
+    expect(within(checklist).getByText('One lowercase letter').closest('li')).toHaveAttribute('data-met', 'false');
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Maple!42' } });
+    for (const requirement of requirements) expect(requirement).toHaveAttribute('data-met', 'true');
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Maple User' } });
+    expect(within(checklist).getByText('No name or email username').closest('li')).toHaveAttribute('data-met', 'false');
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'New User' } });
+    expect(within(checklist).getByText('No name or email username').closest('li')).toHaveAttribute('data-met', 'true');
+    for (const [password, message] of [
+        ['A1!bcde', 'Use at least 8 characters'],
+        ['ab1!cdef', 'Include an uppercase letter'],
+        ['AB1!CDEF', 'Include a lowercase letter'],
+        ['Ab!cdefg', 'Include a number'],
+        ['Ab1cdefg', 'Include a special character'],
+        ['Ne.w!123', 'Avoid your name or email username'],
+        ['LEDger!1', 'Avoid your name or email username'],
+        ['Ab1!' + 'é'.repeat(35), 'Password must be at most 72 UTF-8 bytes'],
+    ]) {
+        fireEvent.change(screen.getByLabelText('Password'), { target: { value: password } });
+        fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }));
+        await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(message));
+    }
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations'), expect.anything());
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'M7!k2Zq@' } });
+    for (const requirement of requirements) expect(requirement).toHaveAttribute('data-met', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Send verification code' }));
     const otp = await screen.findByLabelText('Registration code');
     expect(window.location.pathname).toBe('/verify-email');
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'user@example.com', password: 'a-long-secure-password', name: 'New User' }) }));
-    fireEvent.change(otp, { target: { value: '012345' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+    expect(JSON.parse(window.sessionStorage.getItem('income-calculator-pending-registration')!)).toMatchObject({ email: 'ledger42@example.com', registrationToken });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'ledger42@example.com', password: 'M7!k2Zq@', name: 'New User' }) }));
+    expect(screen.getByRole('heading', { name: 'Verify your email' })).toBeInTheDocument();
+    expect(screen.getByText('ledger42@example.com')).toBeInTheDocument();
+    const verify = screen.getByRole('button', { name: 'Verify email' });
+    fireEvent.change(otp, { target: { value: '12a' } });
+    expect(otp).toHaveValue('12');
+    fireEvent.click(verify);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter a six-digit code');
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations/verify'), expect.anything());
+    fireEvent.change(otp, { target: { value: '999999' } });
+    fireEvent.click(verify);
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Invalid or expired registration code.'));
+    await waitFor(() => expect(verify).toBeEnabled());
+    fireEvent.change(otp, { target: { value: '012 345' } });
+    expect(otp).toHaveValue('012345');
+    expect(screen.queryByText('Invalid or expired registration code.')).not.toBeInTheDocument();
+    fireEvent.click(verify);
     await screen.findByRole('button', { name: 'Sign out' });
     expect(screen.getByText('Welcome, New User')).toBeInTheDocument();
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations/verify'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'user@example.com', registrationToken, otp: '012345' }) })));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations/verify'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'ledger42@example.com', registrationToken, otp: '012345' }) })));
     expect(window.location.pathname).toBe('/dashboard');
+    expect(window.sessionStorage.getItem('income-calculator-pending-registration')).toBeNull();
+});
+
+test('restores pending email verification after a reload and resends without asking for the password again', async () => {
+    const registrationToken = 'd'.repeat(64);
+    const email = 'pending@example.com';
+    window.history.replaceState({}, '', '/verify-email');
+    window.sessionStorage.setItem('income-calculator-pending-registration', JSON.stringify({ email, registrationToken, requestedAt: Date.now() - 61_000 }));
+    const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith('/api/v1/auth/session')) return json({ Message: 'Unauthorized Access' }, 401);
+        if (url.endsWith('/api/v1/auth/registrations/resend')) return json({ Message: 'Code requested' });
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Verify your email' });
+    expect(screen.getByText(email)).toBeInTheDocument();
+    fireEvent.blur(screen.getByLabelText('Registration code'));
+    expect(screen.queryByText('Code is required')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Resend code' }));
+    await screen.findByText('If your registration is eligible, a new code has been sent. Check your inbox.');
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations/resend'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ email, registrationToken }) }));
+    expect(screen.getByRole('button', { name: /Resend code in/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('link', { name: 'Change email or restart signup' }));
+    await screen.findByRole('heading', { name: 'Create your account' });
+    expect(window.sessionStorage.getItem('income-calculator-pending-registration')).toBeNull();
 });

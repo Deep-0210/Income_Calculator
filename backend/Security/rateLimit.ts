@@ -3,6 +3,23 @@ import { Store, Options } from 'express-rate-limit';
 import { config } from '../Config/config';
 import { rateLimitModel } from '../Models/RateLimit';
 
+export async function claimCooldown(scope: string, key: string, durationMs: number) {
+    const id = createHmac('sha256', config.jwtSecret).update(`cooldown:${scope}:${key}`).digest('hex');
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + durationMs);
+    try {
+        await rateLimitModel.findOneAndUpdate({ _id: id, expiresAt: { $lte: now } }, { $set: { hits: 1, expiresAt } }, { upsert: true, returnDocument: 'after' });
+        return { id, expiresAt };
+    } catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) return null;
+        throw error;
+    }
+}
+
+export async function releaseCooldown(claim: { id: string; expiresAt: Date }): Promise<void> {
+    await rateLimitModel.deleteOne({ _id: claim.id, expiresAt: claim.expiresAt });
+}
+
 export class MongoRateLimitStore implements Store {
     private windowMs = 15 * 60 * 1000;
     readonly localKeys = false;
