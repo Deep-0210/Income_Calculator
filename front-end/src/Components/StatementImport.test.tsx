@@ -51,7 +51,7 @@ function json(data: unknown, status = 200) {
     return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-async function upload(statuses?: PreviewRow['status'][]) {
+async function upload(statuses?: PreviewRow['status'][] | ((row: StatementRow) => PreviewRow['status'])) {
     const posted = vi.fn<(rows: StatementRow[]) => void>();
     const previewed = vi.fn<(rows: StatementRow[]) => void>();
     const result = {
@@ -67,8 +67,10 @@ async function upload(statuses?: PreviewRow['status'][]) {
         if (pathname === '/api/v1/transactions/imports/preview') {
             const { rows } = JSON.parse(String(options?.body)) as { rows: StatementRow[] };
             previewed(rows);
-            return json({ rows: rows.map(({ sourceRowId }, index) => ({
-                sourceRowId, status: statuses?.[index] ?? 'ready', issues: [], matches: [],
+            return json({ rows: rows.map((row, index) => ({
+                sourceRowId: row.sourceRowId,
+                status: typeof statuses === 'function' ? statuses(row) : statuses?.[index] ?? 'ready',
+                issues: [], matches: [],
             })) });
         }
         if (pathname === '/api/v1/transactions/imports' && options?.method === 'POST') {
@@ -101,10 +103,22 @@ test('infers unknown columns and imports the complete automatic preview with one
     const { posted } = await upload(['ready', 'already_imported', 'ready']);
     const button = await screen.findByRole('button', { name: 'Import 2 transactions' });
     const preview = screen.getByRole('table', { name: 'Parsed transactions' });
-    expect(within(preview).getByText('Account fee')).toBeVisible();
-    expect(within(preview).getByText('Already imported')).toBeVisible();
+    expect(within(preview).getByRole('columnheader', { name: 'Debit' })).toBeVisible();
+    expect(within(preview).getByRole('columnheader', { name: 'Credit' })).toBeVisible();
+    const debit = within(preview).getByRole('row', { name: /Account fee/ });
+    const credit = within(preview).getByRole('row', { name: /Opening payout/ });
+    expect(within(debit).getAllByRole('cell')[2]).toHaveTextContent('₹10.00');
+    expect(within(debit).getByText('Already imported')).toBeVisible();
+    expect(within(debit).queryByRole('button', { name: /edit/i })).not.toBeInTheDocument();
+    expect(within(credit).getAllByRole('cell')[3]).toHaveTextContent('₹150.00');
     expect(within(preview).queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByText('Match statement columns')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Credits (2)' }));
+    expect(within(preview).queryByText('Account fee')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Debits (1)' }));
+    expect(screen.getByRole('button', { name: 'Debits (1)' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(preview).queryByText('Opening payout')).not.toBeInTheDocument();
+    expect(within(preview).getByText('Account fee')).toBeVisible();
     expect(posted).not.toHaveBeenCalled();
     fireEvent.click(button);
     await screen.findByRole('heading', { name: 'Import complete' });
@@ -113,6 +127,76 @@ test('infers unknown columns and imports the complete automatic preview with one
         expect.objectContaining({ amountDate: '2026-04-17', amountType: 'Credit', amount: 25 }),
     ]));
     expect(posted.mock.calls[0][0]).toHaveLength(2);
+});
+
+test('can show every row at once while retaining filters and import totals', async () => {
+    let balance = 1_000;
+    activePages = [[
+        ...line(745, ['Currency: INR']),
+        ...line(700, ['Date', 'Description', 'Debit', 'Credit', 'Balance']),
+        ...Array.from({ length: 12 }, (_, index) => {
+            const debit = index === 11;
+            balance += debit ? -10 : 10;
+            return line(674 - index * 18, [
+                `2026-04-${15 + index}`, debit ? 'Closing fee' : `Deposit ${index + 1}`, debit ? '10.00' : '', debit ? '' : '10.00', `${balance}.00`,
+            ]);
+        }).flat(),
+    ]];
+    const { previewed } = await upload();
+    const importButton = await screen.findByRole('button', { name: 'Import 12 transactions' });
+    const preview = screen.getByRole('table', { name: 'Parsed transactions' });
+    expect(within(preview).queryByText('Closing fee')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText('Page 2 of 2')).toBeVisible();
+    fireEvent.change(screen.getByLabelText('Rows per page'), { target: { value: 'all' } });
+    expect(within(preview).getByText('Deposit 1')).toBeVisible();
+    expect(within(preview).getByText('Closing fee')).toBeVisible();
+    expect(within(preview).getAllByRole('row')).toHaveLength(13);
+    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Debits (1)' }));
+    expect(within(preview).getByText('Closing fee')).toBeVisible();
+    expect(within(preview).queryByText('Deposit 11')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
+    expect(importButton).toBeEnabled();
+    expect(previewed).toHaveBeenCalledTimes(1);
+});
+
+test('rechecks edits, asks about a balance difference, and imports updated values with the original source ID', async () => {
+    const { posted, previewed } = await upload();
+    await screen.findByRole('button', { name: 'Import 3 transactions' });
+    const original = previewed.mock.calls[0][0].find(row => row.description === 'Account fee')!;
+    fireEvent.click(screen.getByRole('button', { name: /Edit Account fee/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit transaction' });
+    fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Corrected account fee' } });
+    fireEvent.change(within(dialog).getByLabelText('Amount (INR)'), { target: { value: '12.50' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save row' }));
+
+    await waitFor(() => expect(previewed).toHaveBeenCalledTimes(2));
+    const changed = expect.objectContaining({ sourceRowId: original.sourceRowId, amountType: 'Debit', amount: 12.5, description: 'Corrected account fee' });
+    expect(previewed.mock.calls[1][0]).toEqual(expect.arrayContaining([changed]));
+    const preview = screen.getByRole('table', { name: 'Parsed transactions' });
+    const editedRow = within(preview).getByRole('row', { name: /Corrected account fee/ });
+    expect(within(editedRow).getByText('Edited')).toBeVisible();
+    const button = await screen.findByRole('button', { name: 'Import 3 transactions' });
+    expect(button).toBeDisabled();
+    expect(posted).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I checked the difference/ }));
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    await screen.findByRole('heading', { name: 'Import complete' });
+    expect(posted).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining([changed]));
+});
+
+test('blocks import when an edit produces a possible duplicate', async () => {
+    const { posted } = await upload(row => row.description === 'Duplicate fee' ? 'possible_duplicate' : 'ready');
+    await screen.findByRole('button', { name: 'Import 3 transactions' });
+    fireEvent.click(screen.getByRole('button', { name: /Edit Account fee/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit transaction' });
+    fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Duplicate fee' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save row' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/may already exist/);
+    expect(screen.queryByRole('button', { name: 'Import 3 transactions' })).not.toBeInTheDocument();
+    expect(posted).not.toHaveBeenCalled();
 });
 
 test('shows an unsupported-format message and stays on upload for ambiguous input', async () => {

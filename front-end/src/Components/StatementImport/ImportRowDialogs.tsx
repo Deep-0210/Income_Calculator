@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { amountPatternForCurrency, CurrencyCode, currencyExponent, DEFAULT_CURRENCY, formatMoney } from '../../Utils/currency';
+import { amountPatternForCurrency, CurrencyCode, currencyExponent, DEFAULT_CURRENCY, formatMoney, toMinorUnitString } from '../../Utils/currency';
 import DatePickerField from '../DatePickerField';
 import StatementImportDialog from '../StatementImportDialog';
 import { PreviewRow, StatementRow } from '../Types/StatementImport';
@@ -79,7 +79,7 @@ export function StatementRowForm({
             return;
         }
         if (direction !== 'Credit' && direction !== 'Debit') {
-            setError('Choose income or expense for this transaction.');
+            setError('Choose credit or debit for this transaction.');
             return;
         }
         const balancePattern = exponent === 0
@@ -94,6 +94,7 @@ export function StatementRowForm({
             ...row,
             amountDate,
             amount,
+            amountMinor: toMinorUnitString(amount, currency),
             description,
             reference: reference || undefined,
             amountType: direction,
@@ -113,15 +114,14 @@ export function StatementRowForm({
                         value={amountDate}
                         onChange={setAmountDate}
                         required
-                        autoFocus
                     />
                 </div>
                 <div className="dashboard-field">
                     <label htmlFor="import-edit-type">Type</label>
                     <select id="import-edit-type" name="direction" className="dashboard-input" required defaultValue={recover ? '' : row.amountType}>
-                        {recover && <option value="" disabled>Choose income or expense</option>}
-                        <option value="Credit">Income</option>
-                        <option value="Debit">Expense</option>
+                        {recover && <option value="" disabled>Choose credit or debit</option>}
+                        <option value="Credit">Credit</option>
+                        <option value="Debit">Debit</option>
                     </select>
                 </div>
             </div>
@@ -145,6 +145,7 @@ export function StatementRowForm({
                         inputMode="decimal"
                         defaultValue={row.amount || ''}
                         required
+                        autoFocus
                     />
                 </div>
                 <div className="dashboard-field">
