@@ -16,7 +16,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('PORT must be an integer between 1 and 65535.');
 }
 
-const frontendOrigins = (process.env.FRONTEND_ORIGINS ?? 'http://localhost:3004,http://127.0.0.1:3004')
+const frontendOrigins = (process.env.FRONTEND_ORIGINS ?? 'http://localhost:3004,http://127.0.0.1:3004,http://localhost:3010')
     .split(',')
     .map(origin => origin.trim())
     .filter(Boolean);

@@ -48,6 +48,8 @@ export interface AmountResponse {
     totalCount?: number;
     userTotalDebit: { totalDebitAmount: number }[];
     userTotalCredit: { totalCreditAmount: number }[];
+    overallTotalDebit?: number;
+    overallTotalCredit?: number;
 }
 
 export interface Bank {

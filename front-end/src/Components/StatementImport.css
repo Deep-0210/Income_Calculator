@@ -259,6 +259,21 @@
     text-align: start;
 }
 
+.import-table tbody tr {
+    transition: background-color 120ms ease;
+}
+
+.import-table tbody tr:hover {
+    background: var(--app-hover);
+}
+
+.import-check,
+.import-check input,
+.import-row-select input,
+.import-warning summary {
+    cursor: pointer;
+}
+
 .import-table th {
     color: var(--app-muted);
     font-weight: 650;

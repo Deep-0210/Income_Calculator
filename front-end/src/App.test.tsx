@@ -20,12 +20,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-test('checks the server session and removes the legacy browser-stored token', async () => {
+test('skips server session checks on public login and checks session only on protected routes', async () => {
     const fetchMock = vi.fn(async () => json({ Message: 'Unauthorized Access' }, 401));
     vi.stubGlobal('fetch', fetchMock);
-    render(<App />);
+    const publicRender = render(<App />);
     await screen.findByRole('button', { name: 'Sign in' });
     expect(window.localStorage.getItem('token')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    publicRender.unmount();
+
+    window.history.replaceState({}, '', '/dashboard');
+    render(<App />);
+    await screen.findByRole('button', { name: 'Sign in' });
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/session'), expect.objectContaining({ method: 'GET', credentials: 'include' }));
 });
 
@@ -131,6 +137,7 @@ test('logs in using the cookie-backed API and displays a protected dashboard', a
 });
 
 test('uses the transaction collection and item routes when creating, editing and deleting records', async () => {
+    window.history.replaceState({}, '', '/dashboard');
     const id = '0123456789abcdef01234567';
     const sbi = { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'SBI' };
     const hdfc = { _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', name: 'HDFC' };
@@ -219,6 +226,7 @@ test('uses the transaction collection and item routes when creating, editing and
 });
 
 test('applies bank, type, search and custom date filters to the transaction API and resets the period', async () => {
+    window.history.replaceState({}, '', '/dashboard');
     const bank = { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'SBI' };
     const fetchMock = vi.fn(async (url: string) => {
         if (url.endsWith('/api/v1/auth/session')) return json({ name: 'Test User', email: 'user@example.com' });
@@ -252,6 +260,7 @@ test('applies bank, type, search and custom date filters to the transaction API 
 });
 
 test('allows an existing user to add a missing name and updates the displayed profile', async () => {
+    window.history.replaceState({}, '', '/dashboard');
     const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
         if (url.endsWith('/api/v1/auth/session')) return json({ name: '', email: 'legacy@example.com' });
         if (url.endsWith('/api/v1/users/me') && options?.method === 'PUT') return json({ name: 'Existing User', email: 'legacy@example.com' });
@@ -270,6 +279,7 @@ test('allows an existing user to add a missing name and updates the displayed pr
 });
 
 test('requires password and both email codes before changing the displayed login email', async () => {
+    window.history.replaceState({}, '', '/dashboard');
     const original = { name: 'Test User', email: 'current@example.com' };
     const updated = { name: 'Updated User', email: 'new@example.com' };
     const changeToken = 'b'.repeat(64);
@@ -336,7 +346,7 @@ test('shows accessible field errors, toggles password visibility and displays re
     expect(email).toHaveAttribute('aria-invalid', 'true');
     expect(password).toHaveAccessibleDescription('Password is required');
     await waitFor(() => expect(email).toHaveFocus());
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
 
     fireEvent.change(email, { target: { value: 'user@example.com' } });
     fireEvent.change(password, { target: { value: 'legacy-password' } });
@@ -427,6 +437,33 @@ test('registration sends the password only once and verifies the code using its 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/registrations/verify'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ email: 'ledger42@example.com', registrationToken, otp: '012345' }) })));
     expect(window.location.pathname).toBe('/dashboard');
     expect(window.sessionStorage.getItem('income-calculator-pending-registration')).toBeNull();
+});
+
+test('displays account-wide Total earned and Total spent boxes independently of active filters', async () => {
+    window.history.replaceState({}, '', '/dashboard');
+    const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith('/api/v1/auth/session')) return json({ name: 'Test User', email: 'user@example.com' });
+        if (url.endsWith('/api/v1/banks')) return json([]);
+        if (url.includes('/api/v1/transactions?')) {
+            return json({
+                ...emptyAmounts,
+                DebitData: [{ totalDebitAmount: 0 }],
+                CreditData: [{ totalCreditAmount: 0 }],
+                userTotalDebit: [{ totalDebitAmount: 0 }],
+                userTotalCredit: [{ totalCreditAmount: 0 }],
+                overallTotalCredit: 15000,
+                overallTotalDebit: 4250.75,
+            });
+        }
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const lifetimeGroup = await screen.findByRole('group', { name: 'Account lifetime totals' });
+    expect(within(lifetimeGroup).getByText('Total earned')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('15,000.00')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('Total spent')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('4,250.75')).toBeInTheDocument();
 });
 
 test('restores pending email verification after a reload and resends without asking for the password again', async () => {
