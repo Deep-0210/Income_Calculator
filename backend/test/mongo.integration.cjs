@@ -246,6 +246,8 @@ test('registration, login, user-isolated CRUD, totals, pagination and logout wit
     assert.equal(filteredResult.DebitData[0].totalDebitAmount, 12.5);
     assert.equal(filteredResult.CreditData[0].totalCreditAmount, 0);
     assert.equal(filteredResult.userTotalCredit[0].totalCreditAmount, 0);
+    assert.equal(filteredResult.overallTotalCredit, 100.25);
+    assert.equal(filteredResult.overallTotalDebit, 12.5);
     assert.equal((await api(`transactions?page=1&limit=10&period=all&bankId=${otherBank._id}`, 'GET', undefined, firstCookie)).status, 400);
     const noBank = await api('transactions?page=1&limit=10&period=all&bankId=none', 'GET', undefined, secondCookie);
     assert.equal(noBank.status, 200);

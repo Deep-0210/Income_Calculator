@@ -1,17 +1,23 @@
 import { createHmac } from 'node:crypto';
-import { Store, Options } from 'express-rate-limit';
+import { Options, Store } from 'express-rate-limit';
 import { config } from '../Config/config';
 import { rateLimitModel } from '../Models/RateLimit';
+import { isDuplicateKeyError } from '../Utils/http';
 
 export async function claimCooldown(scope: string, key: string, durationMs: number) {
     const id = createHmac('sha256', config.jwtSecret).update(`cooldown:${scope}:${key}`).digest('hex');
     const now = new Date();
     const expiresAt = new Date(now.getTime() + durationMs);
+
     try {
-        await rateLimitModel.findOneAndUpdate({ _id: id, expiresAt: { $lte: now } }, { $set: { hits: 1, expiresAt } }, { upsert: true, returnDocument: 'after' });
+        await rateLimitModel.findOneAndUpdate(
+            { _id: id, expiresAt: { $lte: now } },
+            { $set: { hits: 1, expiresAt } },
+            { upsert: true, returnDocument: 'after' },
+        );
         return { id, expiresAt };
     } catch (error) {
-        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 11000) return null;
+        if (isDuplicateKeyError(error)) return null;
         throw error;
     }
 }
@@ -39,13 +45,15 @@ export class MongoRateLimitStore implements Store {
     async increment(key: string) {
         const { id, expiresAt } = this.windowKey(key);
         const update = { $inc: { hits: 1 }, $setOnInsert: { expiresAt } };
+
         let counter;
         try {
             counter = await rateLimitModel.findByIdAndUpdate(id, update, { upsert: true, returnDocument: 'after' });
         } catch (error) {
-            if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 11000) throw error;
+            if (!isDuplicateKeyError(error)) throw error;
             counter = await rateLimitModel.findByIdAndUpdate(id, { $inc: { hits: 1 } }, { returnDocument: 'after' });
         }
+
         if (!counter) throw new Error('Rate limit counter unavailable');
         return { totalHits: counter.hits, resetTime: expiresAt };
     }
