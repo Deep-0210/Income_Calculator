@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { LuArrowDownLeft, LuArrowUpRight, LuTrash2, LuWallet } from 'react-icons/lu';
+import DatePickerField from '../DatePickerField';
 import { AmountEntry, Bank } from '../Types/Type';
 
 export type PeriodMode = 'month' | 'range' | 'all';
@@ -58,9 +59,16 @@ export function defaultDashboardFilters(): DashboardFilters {
     };
 }
 
+export const PAGE_SIZES = [10, 20, 30, 40, 50] as const;
+
 export function initialDashboardFilters(search: URLSearchParams): DashboardFilters {
     const defaults = defaultDashboardFilters();
+    const periodParam = search.get('period');
+    const monthParam = Number(search.get('month'));
+    const yearParam = Number(search.get('year'));
     const bankId = search.get('bankId') ?? '';
+    const amountType = search.get('amountType');
+    const searchQuery = (search.get('search') ?? '').trim().slice(0, 100);
     const from = search.get('from') ?? '';
     const to = search.get('to') ?? '';
 
@@ -70,11 +78,63 @@ export function initialDashboardFilters(search: URLSearchParams): DashboardFilte
         return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
     };
 
+    const hasValidMonthYear = (
+        Number.isInteger(monthParam) && monthParam >= 1 && monthParam <= 12
+        && Number.isInteger(yearParam) && YEARS.includes(yearParam)
+    );
+
+    let periodPatch: Partial<DashboardFilters> = {};
+    if (isCalendarDate(from) && isCalendarDate(to) && from <= to) {
+        periodPatch = { mode: 'range', from, to };
+    } else if (periodParam === 'all') {
+        periodPatch = { mode: 'all' };
+    } else if (hasValidMonthYear) {
+        periodPatch = { mode: 'month', month: monthParam, year: yearParam };
+    }
+
     return {
         ...defaults,
+        ...periodPatch,
         bankId: /^[a-f0-9]{24}$/i.test(bankId) ? bankId.toLowerCase() : '',
-        ...(isCalendarDate(from) && isCalendarDate(to) && from <= to && { from, to, mode: 'range' as const }),
+        amountType: amountType === 'Credit' || amountType === 'Debit' ? amountType : '',
+        search: searchQuery,
     };
+}
+
+export function initialPagination(search: URLSearchParams): { page: number; rowsPerPage: number } {
+    const rawPage = Number(search.get('page'));
+    const rawLimit = Number(search.get('limit'));
+    return {
+        page: Number.isInteger(rawPage) && rawPage >= 1 && rawPage <= 1_000_000 ? rawPage : 1,
+        rowsPerPage: PAGE_SIZES.includes(rawLimit as (typeof PAGE_SIZES)[number]) ? rawLimit : 10,
+    };
+}
+
+export function buildFilterUrlParams(
+    filters: DashboardFilters,
+    page: number,
+    rowsPerPage: number,
+): URLSearchParams {
+    const defaults = defaultDashboardFilters();
+    const params = new URLSearchParams();
+
+    if (filters.mode === 'range') {
+        params.set('from', filters.from);
+        params.set('to', filters.to);
+    } else if (filters.mode === 'all') {
+        params.set('period', 'all');
+    } else if (filters.month !== defaults.month || filters.year !== defaults.year) {
+        params.set('month', String(filters.month));
+        params.set('year', String(filters.year));
+    }
+
+    if (filters.bankId) params.set('bankId', filters.bankId);
+    if (filters.amountType) params.set('amountType', filters.amountType);
+    if (filters.search) params.set('search', filters.search);
+    if (page > 1) params.set('page', String(page));
+    if (rowsPerPage !== 10) params.set('limit', String(rowsPerPage));
+
+    return params;
 }
 
 export function FilterPanel({
@@ -91,7 +151,11 @@ export function FilterPanel({
 
     function apply(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (draft.mode === 'range' && (!event.currentTarget.checkValidity() || !draft.from || !draft.to || draft.from > draft.to)) {
+        const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+        if (
+            draft.mode === 'range'
+            && (!datePattern.test(draft.from) || !datePattern.test(draft.to) || draft.from > draft.to)
+        ) {
             setError('Choose a valid start and end date.');
             return;
         }
@@ -156,28 +220,30 @@ export function FilterPanel({
                 <>
                     <div className="dashboard-field">
                         <label htmlFor="filter-from">From date</label>
-                        <input
+                        <DatePickerField
                             id="filter-from"
-                            className="dashboard-input"
-                            type="date"
-                            min="1900-01-01"
-                            max="9999-12-31"
+                            minDate="1900-01-01"
+                            maxDate="9999-12-31"
                             required
                             value={draft.from}
-                            onChange={event => setDraft(current => ({ ...current, from: event.target.value }))}
+                            onChange={nextFrom => {
+                                setDraft(current => ({ ...current, from: nextFrom }));
+                                setError('');
+                            }}
                         />
                     </div>
                     <div className="dashboard-field">
                         <label htmlFor="filter-to">To date</label>
-                        <input
+                        <DatePickerField
                             id="filter-to"
-                            className="dashboard-input"
-                            type="date"
-                            min="1900-01-01"
-                            max="9999-12-31"
+                            minDate="1900-01-01"
+                            maxDate="9999-12-31"
                             required
                             value={draft.to}
-                            onChange={event => setDraft(current => ({ ...current, to: event.target.value }))}
+                            onChange={nextTo => {
+                                setDraft(current => ({ ...current, to: nextTo }));
+                                setError('');
+                            }}
                         />
                     </div>
                 </>

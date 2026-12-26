@@ -15,13 +15,16 @@ import {
 } from 'react-icons/lu';
 import { apiRequest, errorMessage } from '../Service/Service';
 import {
+    buildFilterUrlParams,
     DashboardFilters,
     DeleteConfirmation,
     FilterPanel,
     formatDisplayDate,
     initialDashboardFilters,
+    initialPagination,
     MONTHS,
     NUMBER_FORMAT,
+    PAGE_SIZES,
     SummaryCard,
 } from './Dashboard/TransactionWidgets';
 import { AmountEntry, AmountResponse, Bank, MessageResponse } from './Types/Type';
@@ -72,11 +75,12 @@ export default function DataPrint({
     disabled,
     children,
 }: DataPrintProps) {
-    const [search] = useSearchParams();
-    const [initial] = useState(() => initialDashboardFilters(search));
+    const [searchParams, setSearchParams] = useSearchParams();
+    const [initial] = useState(() => initialDashboardFilters(searchParams));
+    const [initialPaging] = useState(() => initialPagination(searchParams));
     const [filters, setFilters] = useState(initial);
-    const [page, setPage] = useState(1);
-    const [rowsPerPage, setRowsPerPage] = useState(10);
+    const [page, setPage] = useState(initialPaging.page);
+    const [rowsPerPage, setRowsPerPage] = useState(initialPaging.rowsPerPage);
     const [reload, setReload] = useState(0);
     const [data, setData] = useState<AmountResponse | null>(null);
     const [loading, setLoading] = useState(true);
@@ -86,6 +90,10 @@ export default function DataPrint({
 
     const selectedBank = banks.some(bank => bank._id === filters.bankId) ? filters.bankId : '';
     const waitingForBankList = Boolean(filters.bankId && banksLoading);
+
+    function syncUrl(nextFilters: DashboardFilters, nextPage: number, nextRowsPerPage: number) {
+        setSearchParams(buildFilterUrlParams(nextFilters, nextPage, nextRowsPerPage), { replace: true });
+    }
 
     useEffect(() => {
         if (waitingForBankList) return;
@@ -100,8 +108,12 @@ export default function DataPrint({
             .then(result => {
                 if (controller.signal.aborted) return;
                 const lastPage = Math.max(1, result.length);
-                if (page > lastPage) setPage(lastPage);
-                else setData(result);
+                if (page > lastPage) {
+                    setPage(lastPage);
+                    syncUrl(filters, lastPage, rowsPerPage);
+                } else {
+                    setData(result);
+                }
             })
             .catch(error => {
                 if (!controller.signal.aborted) setFailure(errorMessage(error));
@@ -172,6 +184,7 @@ export default function DataPrint({
                     onApply={next => {
                         setFilters(next);
                         setPage(1);
+                        syncUrl(next, 1, rowsPerPage);
                     }}
                 />
 
@@ -357,11 +370,13 @@ export default function DataPrint({
                                         value={rowsPerPage}
                                         className="dashboard-input"
                                         onChange={event => {
-                                            setRowsPerPage(Number(event.target.value));
+                                            const nextLimit = Number(event.target.value);
+                                            setRowsPerPage(nextLimit);
                                             setPage(1);
+                                            syncUrl(filters, 1, nextLimit);
                                         }}
                                     >
-                                        {[10, 20, 30, 40, 50].map(value => <option value={value} key={value}>{value}</option>)}
+                                        {PAGE_SIZES.map(value => <option value={value} key={value}>{value}</option>)}
                                     </select>
                                 </div>
                                 <div className="dashboard-page-controls">
@@ -370,7 +385,11 @@ export default function DataPrint({
                                         aria-label="Previous page"
                                         title="Previous page"
                                         disabled={busy || page === 1}
-                                        onClick={() => setPage(value => value - 1)}
+                                        onClick={() => {
+                                            const nextPage = page - 1;
+                                            setPage(nextPage);
+                                            syncUrl(filters, nextPage, rowsPerPage);
+                                        }}
                                     >
                                         <LuChevronLeft aria-hidden="true" />
                                     </button>
@@ -380,7 +399,11 @@ export default function DataPrint({
                                         aria-label="Next page"
                                         title="Next page"
                                         disabled={busy || page >= data.length}
-                                        onClick={() => setPage(value => value + 1)}
+                                        onClick={() => {
+                                            const nextPage = page + 1;
+                                            setPage(nextPage);
+                                            syncUrl(filters, nextPage, rowsPerPage);
+                                        }}
                                     >
                                         <LuChevronRight aria-hidden="true" />
                                     </button>
