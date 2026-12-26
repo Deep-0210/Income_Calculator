@@ -238,6 +238,7 @@ export function SummaryCard({
     label,
     totalLabel,
     caption,
+    signed,
     value,
     total,
 }: {
@@ -245,10 +246,26 @@ export function SummaryCard({
     label: string;
     totalLabel?: string;
     caption?: string;
+    signed?: boolean;
     value?: number;
     total?: number;
 }) {
     const Icon = kind === 'balance' ? LuWallet : kind === 'income' ? LuArrowDownLeft : LuArrowUpRight;
+    const isPositive = value !== undefined && value > 0;
+    const isNegative = value !== undefined && value < 0;
+
+    let formattedValue = '—';
+    if (value !== undefined) {
+        if (signed) {
+            formattedValue = isPositive
+                ? `+${NUMBER_FORMAT.format(value)}`
+                : isNegative
+                    ? `−${NUMBER_FORMAT.format(Math.abs(value))}`
+                    : NUMBER_FORMAT.format(0);
+        } else {
+            formattedValue = NUMBER_FORMAT.format(value);
+        }
+    }
 
     return (
         <div className={`dashboard-metric dashboard-metric--${kind}`}>
@@ -256,8 +273,12 @@ export function SummaryCard({
                 <span>{label}</span>
                 <span className="dashboard-metric-icon"><Icon aria-hidden="true" /></span>
             </div>
-            <strong className="dashboard-metric-value" data-negative={value !== undefined && value < 0}>
-                {value === undefined ? '—' : NUMBER_FORMAT.format(value)}
+            <strong
+                className="dashboard-metric-value"
+                data-positive={signed && isPositive ? 'true' : undefined}
+                data-negative={isNegative}
+            >
+                {formattedValue}
             </strong>
             {totalLabel && (
                 <div className="dashboard-metric-total">

@@ -122,6 +122,22 @@ export default function UserMainPage(props: DashboardSessionProps) {
         toast.success('Bank added.');
     }
 
+    function onBankUpdated(updated: Bank) {
+        setBanks(current => (
+            current.map(item => (item._id === updated._id ? updated : item))
+                .sort((a, b) => a.name.localeCompare(b.name))
+        ));
+        setRefresh(value => value + 1);
+    }
+
+    function onBankDeleted(deletedId: string) {
+        setBanks(current => current.filter(item => item._id !== deletedId));
+        if (form.values.bankId === deletedId) {
+            void form.setFieldValue('bankId', '');
+        }
+        setRefresh(value => value + 1);
+    }
+
     function editEntry(entry: AmountEntry) {
         setEditId(entry._id);
         const matchedBankId = entry.bankId
@@ -186,7 +202,13 @@ export default function UserMainPage(props: DashboardSessionProps) {
                     </div>
 
                     {bankEditorOpen && (
-                        <BankEditor onAdded={onBankAdded} onCancel={() => setBankEditorOpen(false)} />
+                        <BankEditor
+                            banks={banks}
+                            onAdded={onBankAdded}
+                            onUpdated={onBankUpdated}
+                            onDeleted={onBankDeleted}
+                            onCancel={() => setBankEditorOpen(false)}
+                        />
                     )}
 
                     <form

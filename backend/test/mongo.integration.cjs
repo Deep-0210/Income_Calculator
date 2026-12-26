@@ -263,6 +263,26 @@ test('registration, login, user-isolated CRUD, totals, pagination and logout wit
     assert.equal((await userAmountModel.findById(recordId).lean()).bankId, null);
     assert.equal((await api(`transactions/${recordId}`, 'DELETE', undefined, firstCookie)).status, 200);
     assert.equal(await userAmountModel.countDocuments(), 2);
+
+    // Bank update and delete: scoped to user, syncs/clears transaction bank metadata.
+    assert.equal((await api(`banks/${hdfc._id}`, 'PUT', { name: 'Stolen' }, secondCookie)).status, 404);
+    assert.equal((await api(`banks/${hdfc._id}`, 'DELETE', undefined, secondCookie)).status, 404);
+    assert.equal((await api(`banks/${hdfc._id}`, 'PUT', { name: ' sbi ' }, firstCookie)).status, 409);
+    const linked = await api('transactions', 'POST', { ...amount, description: 'Bank CRUD check', bankId: hdfc._id }, firstCookie);
+    assert.equal(linked.status, 201);
+    const renamed = await api(`banks/${hdfc._id}`, 'PUT', { name: 'HDFC Savings' }, firstCookie);
+    assert.equal(renamed.status, 200);
+    assert.equal((await renamed.json()).name, 'HDFC Savings');
+    assert.equal((await userAmountModel.findOne({ description: 'Bank CRUD check' }).lean()).bankName, 'HDFC Savings');
+    assert.equal((await api(`banks/${hdfc._id}`, 'DELETE', undefined, firstCookie)).status, 200);
+    const unassigned = await userAmountModel.findOne({ description: 'Bank CRUD check' }).lean();
+    assert.equal(unassigned.bankId, null);
+    assert.equal(unassigned.bankName, '');
+    const banksAfterDelete = await (await api('banks', 'GET', undefined, firstCookie)).json();
+    assert.deepEqual(banksAfterDelete.map(bank => bank.name), ['Axis', 'SBI']);
+    assert.equal((await api(`transactions/${unassigned._id}`, 'DELETE', undefined, firstCookie)).status, 200);
+    assert.equal(await userAmountModel.countDocuments(), 2);
+
     assert.equal((await api('auth/session', 'DELETE', undefined, firstCookie)).status, 200);
     assert.equal((await api('auth/session', 'GET', undefined, firstCookie)).status, 401);
     assert.equal((await api('auth/session', 'GET', undefined, secondCookie)).status, 200);

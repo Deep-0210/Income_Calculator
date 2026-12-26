@@ -10,7 +10,7 @@ import { updateProfile } from '../Controller/Profile';
 import { confirmEmailChange, startEmailChange } from '../Controller/EmailChange';
 import { confirmPasswordReset, startPasswordReset } from '../Controller/PasswordReset';
 import { getLogs } from '../Controller/logs';
-import { createBank, listBanks } from '../Controller/Bank';
+import { createBank, deleteBank, listBanks, updateBank } from '../Controller/Bank';
 import { createTransaction, deleteTransaction, listTransactions, updateTransaction } from '../Controller/AddAmount';
 import {
     confirmStatementImport,
@@ -82,6 +82,9 @@ route.post('/users/me/email-change/verify', validateToken, createRateLimiter('em
 route.route('/banks')
     .get(validateToken, listBanks)
     .post(validateToken, createBank);
+route.route('/banks/:id')
+    .put(validateToken, updateBank)
+    .delete(validateToken, deleteBank);
 
 // --- Statement Imports ---
 route.post('/transactions/imports/preview', validateToken, importPreviewLimit, previewStatementImport);
