@@ -73,7 +73,7 @@ function reconcile(result: Omit<ParsedStatement, 'statementHash'>, balances: Bal
             result.issues.push({ page: current.page, sourceRowId: current.sourceRowId, reconciliation: true, message: 'This transaction does not match the change in the running balance.' });
         }
     }
-    if (!compared) result.issues.push({ page: balances[0]?.page ?? 1, reconciliation: true, message: 'Running balances could not be verified automatically.' });
+    if (!compared) result.issues.push({ page: balances[0]?.page ?? 1, reconciliation: true, reconciliationUnavailable: true, message: 'Running balances could not be verified automatically.' });
     result.reconciled = compared > 0 && result.issues.length === 0;
 }
 

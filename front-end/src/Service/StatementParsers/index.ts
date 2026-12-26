@@ -2,7 +2,7 @@ import { ParsedStatement, PositionedText } from '../../Components/Types/Statemen
 import { CurrencyCode, DEFAULT_CURRENCY } from '../../Utils/currency';
 import { hdfcStatement } from './HdfcStatement';
 import { inrSavingsStatement } from './InrSavingsStatement';
-import { autoMapStatement, currencyMismatchMessage } from './GenericStatement';
+import { autoMapStatement, currencyMismatchMessage, inferBalancedMapping, statementCurrencyMismatch } from './GenericStatement';
 import { GenericStatementDraft, inspectGenericStatement } from './GenericStatementLayout';
 import { hasTransactionLine } from './ScanLayout';
 
@@ -40,8 +40,9 @@ export function prepareStatement(
                     && !readPages.has(`p${index + 1}`) && hasTransactionLine(items));
                 if (needsMapping) {
                     const draft = inspectGenericStatement(pages, pageWidths);
-                    if (draft.headerCurrency && draft.headerCurrency !== targetCurrency) {
-                        throw new Error(currencyMismatchMessage(draft.headerCurrency, targetCurrency));
+                    const mismatch = statementCurrencyMismatch(draft, targetCurrency);
+                    if (mismatch) {
+                        throw new Error(currencyMismatchMessage(mismatch, targetCurrency));
                     }
                     if (draft.layouts.length) return { statement: result, draft };
                 }
@@ -50,10 +51,11 @@ export function prepareStatement(
         }
     }
     const draft = inspectGenericStatement(pages, pageWidths);
-    const detected = draft.headerCurrency ?? draft.metadata.detectedCurrency;
-    if (detected && detected !== targetCurrency) {
+    const detected = statementCurrencyMismatch(draft, targetCurrency);
+    if (detected) {
         throw new Error(currencyMismatchMessage(detected, targetCurrency));
     }
     if (!draft.layouts.length) throw new StatementTableError('No transaction table could be detected. Try a clearer copy of the statement.');
-    return { draft, ...autoMapStatement(draft, targetCurrency) };
+    const mapped = autoMapStatement(draft, targetCurrency) ?? inferBalancedMapping(draft, targetCurrency);
+    return mapped && !('layoutIndex' in mapped) ? mapped : { draft, ...mapped };
 }

@@ -1,26 +1,20 @@
 import { ParsedStatement, StatementRow } from '../../Components/Types/StatementImport';
 import { CurrencyCode, DEFAULT_CURRENCY, fromMinorUnits } from '../../Utils/currency';
-import { looksLikeDate, parseDate } from './GenericStatementDates';
-import { ColumnMapping, GenericStatementDraft, readLayoutRows } from './GenericStatementLayout';
-import { display, money } from './StatementText';
+import { reconcileReviewedRows, rowPage } from '../StatementReview';
+import { dateOrderEvidence, looksLikeDate, parseDate } from './GenericStatementDates';
+import { ColumnMapping, GenericStatementDraft, hasLayoutHeaderOnPage, readLayoutRows } from './GenericStatementLayout';
+import { currencyMarkerMatches, display, lineText, money, parseMoneyParts } from './StatementText';
 import { scanValueNeedsReview } from './ScanLayout';
 
 const blank = (value: string) => !value || /^[-–—]+$/u.test(value) || /^0+(?:[.,]0+)?$/.test(value);
-const amountMarkerRegex = /^(?:[+$−-]?\s*([€£¥$])|(USD|EUR|GBP|AED|CAD|AUD|SGD|NZD|JPY|CHF|CNY|HKD|SAR|QAR|ZAR|BHD|OMR|KWD|INR)\s*[+-]?[\d.,])|\d\s*(USD|EUR|GBP|AED|CAD|AUD|SGD|NZD|JPY|CHF|CNY|HKD|SAR|QAR|ZAR|BHD|OMR|KWD|INR)$/i;
 const directionOf = (value: string): StatementRow['amountType'] | undefined => {
-    const label = value.toLowerCase().replace(/[^a-z]/g, '');
-    if (/^(?:d|dr|debit|withdrawal|withdrawals|out|moneyout|paidout)$/.test(label)) return 'Debit';
-    if (/^(?:c|cr|credit|deposit|deposits|in|moneyin|paidin)$/.test(label)) return 'Credit';
+    const label = value.normalize('NFKD').toLowerCase().replace(/[^a-z]/g, '');
+    if (/^(?:d|dr|debit|withdrawals?|out|moneyout|paidout|soll|cargo|debito)$/.test(label)) return 'Debit';
+    if (/^(?:c|cr|credit|deposits?|in|moneyin|paidin|haben|abono|credito)$/.test(label)) return 'Credit';
 };
 
-function detectCellCurrency(value: string): string | undefined {
-    const match = amountMarkerRegex.exec(value.trim());
-    if (!match) return undefined;
-    if (match[1] === '$') return 'USD';
-    if (match[1] === '€') return 'EUR';
-    if (match[1] === '£') return 'GBP';
-    if (match[1] === '¥') return 'JPY';
-    return (match[2] ?? match[3])?.toUpperCase();
+export function statementCurrencyMismatch(draft: GenericStatementDraft, currency: CurrencyCode) {
+    return [draft.metadata.detectedCurrency, draft.headerCurrency].find(marker => marker && !currencyMarkerMatches(marker, currency));
 }
 
 export function currencyMismatchMessage(detected: string, target: CurrencyCode): string {
@@ -30,9 +24,23 @@ export function currencyMismatchMessage(detected: string, target: CurrencyCode):
     return `This statement uses ${detected}, which does not match the selected ${target} account.`;
 }
 
-function signedMoney(value: string, currency: CurrencyCode) {
-    const input = value.replace(/−/g, '-').replace(/^\(\s*([\d.,]+)\s*\)$/, '-$1');
-    return money(input, 'balance', currency);
+const summaryLabels = {
+    openingBalancePaise: /^(?:opening balance|starting balance|anfangssaldo|saldo inicial|solde initial)\b[\s:=]*/i,
+    closingBalancePaise: /^(?:closing balance|ending balance|endsaldo|saldo final|solde final)\b[\s:=]*/i,
+    declaredDebitPaise: /^(?:total (?:debits?|withdrawals?|money out)|summe soll|total des debits)\b[\s:=]*/i,
+    declaredCreditPaise: /^(?:total (?:credits?|deposits?|money in)|summe haben|total des credits)\b[\s:=]*/i,
+};
+
+function printedTotals(draft: GenericStatementDraft, currency: CurrencyCode) {
+    if (draft.markedPage !== undefined) return {};
+    const lines = draft.pages.flatMap(page => page.map(line => lineText(line).normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
+    return Object.fromEntries(Object.entries(summaryLabels).flatMap(([key, label]) => {
+        const amounts = new Set(lines.filter(line => label.test(line)).flatMap(line => {
+            const amount = money(line.replace(label, ''), 'balance', currency);
+            return amount === undefined ? [] : [amount];
+        }));
+        return amounts.size === 1 ? [[key, amounts.values().next().value]] : [];
+    }));
 }
 
 export function mappingError(mapping: ColumnMapping) {
@@ -54,17 +62,16 @@ function transactionValue(cells: string[], mapping: ColumnMapping, currency: Cur
         const credit = value(mapping.credit);
         if (blank(debit) === blank(credit)) return;
         const amountType = blank(debit) ? 'Credit' : 'Debit';
-        const minor = money((amountType === 'Credit' ? credit : debit).replace(/−/g, '-'), amountType, currency);
+        const minor = money(amountType === 'Credit' ? credit : debit, amountType, currency);
         if (minor && minor > 0) return { minor, amountType } as const;
         return;
     }
     const amount = value(mapping.amount);
-    const minor = signedMoney(amount, currency);
+    const minor = money(amount, 'balance', currency);
     if (!minor) return;
     const amountType: StatementRow['amountType'] | undefined = mapping.mode === 'typed'
         ? directionOf(value(mapping.direction)) : minor < 0 ? 'Debit' : 'Credit';
-    const indicator = /(?:^\s*[-−]|^\s*\([\d.,]+\)\s*$|\(?\s*Dr\s*\)?\s*$)/i.test(amount) ? 'Debit'
-        : /(?:^\s*\+|\(?\s*Cr\s*\)?\s*$)/i.test(amount) ? 'Credit' : undefined;
+    const indicator = parseMoneyParts(amount)?.direction;
     if (!amountType || (indicator && indicator !== amountType)) return;
     return { minor: Math.abs(minor), amountType };
 }
@@ -77,15 +84,16 @@ export function parseGenericStatement(
 ) {
     const error = mappingError(mapping);
     if (error) throw new Error(error);
-    const detected = draft.headerCurrency ?? draft.metadata.detectedCurrency;
+    const detected = statementCurrencyMismatch(draft, targetCurrency);
     if (detected && detected !== targetCurrency) {
         throw new Error(currencyMismatchMessage(detected, targetCurrency));
     }
 
     const tableRows = readLayoutRows(draft, layoutIndex);
     const result: Omit<ParsedStatement, 'statementHash'> = {
+        ...printedTotals(draft, targetCurrency),
         currency: targetCurrency,
-        detectedCurrency: draft.metadata.detectedCurrency ?? (draft.headerCurrency ?? null),
+        detectedCurrency: draft.metadata.detectedCurrency ?? (draft.headerCurrency?.length === 3 ? draft.headerCurrency : null),
         maskedAccountHint: draft.metadata.maskedAccountHint,
         parserId: 'generic-text-statement',
         parserVersion: '1',
@@ -94,7 +102,6 @@ export function parseGenericStatement(
         rows: [],
         evidence: {},
     };
-    const checks: { page: number; sourceRowId: string; date: string; running?: number; delta?: number }[] = [];
     const amountColumns = mapping.mode === 'separate' ? [mapping.debit, mapping.credit] : [mapping.amount];
     const currencyColumns = [...amountColumns, mapping.balance].filter((value): value is number => value !== undefined);
     const hasDate = new Set<number>();
@@ -105,30 +112,36 @@ export function parseGenericStatement(
         if (row.page !== lastPage) lastRow = undefined;
         lastPage = row.page;
         const statedDate = cell(mapping.date);
+        const phantomSummary = /^(?:opening balance|closing balance|balance (?:brought|carried) forward|brought forward|carried forward|balance [bc]\/f)$/i;
         if (!looksLikeDate(statedDate)) {
             const label = row.cells.filter(Boolean).join(' ');
-            if (/^(?:page\s+\d|account statement|statement summary|opening balance|closing balance|totals?|balance (?:brought|carried)|end of statement|\*+)/i.test(label)) {
+            if (Object.values(summaryLabels).some(pattern => pattern.test(label.normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
+                || /^(?:page\s+\d|account statement|statement (?:summary|period|date|details)|totals?\b|balance\s+(?:brought|carried)|brought forward|carried forward|end of statement|\*+)/i.test(label)) {
                 lastRow = undefined;
                 continue;
             } else if (lastRow && mapping.description !== undefined && cell(mapping.description) && row.cells.every((value, index) => !value || index === mapping.description)) {
                 lastRow.description += ` ${draft.redact(cell(mapping.description))}`;
             }
-            const hasAmount = amountColumns.some(index => signedMoney(cell(index), targetCurrency));
+            const hasAmount = amountColumns.some(index => money(cell(index), 'balance', targetCurrency));
             if (hasAmount && (statedDate || row.cells.some(looksLikeDate) || (cell(mapping.description) && cell(mapping.balance)))) {
                 result.issues.push({ page: row.page, pageReview: true, message: 'A line with a transaction amount could not be aligned with the selected date column.' });
             }
             continue;
         }
+        if (phantomSummary.test(cell(mapping.description).trim()) && !amountColumns.some(index => money(cell(index), 'balance', targetCurrency))) {
+            lastRow = undefined;
+            continue;
+        }
         hasDate.add(row.page);
         for (const index of currencyColumns) {
-            const cellCurrency = detectCellCurrency(cell(index));
-            if (cellCurrency && cellCurrency !== targetCurrency) {
+            const cellCurrency = parseMoneyParts(cell(index))?.currencies.find(marker => !currencyMarkerMatches(marker, targetCurrency));
+            if (cellCurrency) {
                 throw new Error(currencyMismatchMessage(cellCurrency, targetCurrency));
             }
         }
         const amountDate = parseDate(statedDate, mapping.dateOrder!);
         const value = transactionValue(row.cells, mapping, targetCurrency);
-        const running = signedMoney(cell(mapping.balance), targetCurrency);
+        const running = money(cell(mapping.balance), 'balance', targetCurrency);
         const dateToken = row.items.find(item => display(item.text) === statedDate);
         const sourceRowId = row.sourceRowId ?? dateToken?.locator ?? `p${row.page}-r${row.line}`;
         if (!amountDate || !value || (mapping.balance !== undefined && running === undefined)) {
@@ -142,7 +155,7 @@ export function parseGenericStatement(
                         : 'The running balance on this row could not be read.',
             });
         }
-        if (scanValueNeedsReview(row.items)) {
+        if (scanValueNeedsReview(row.items, targetCurrency)) {
             result.issues.push({ page: row.page, sourceRowId, blocksRow: true, message: 'Check the scanned date and amounts against the source page, then save the row.' });
         }
         const transaction: StatementRow = {
@@ -156,58 +169,143 @@ export function parseGenericStatement(
         result.rows.push(transaction);
         result.evidence![sourceRowId] = { position: row.sourcePosition ?? dateToken?.position, runningPaise: running };
         lastRow = transaction;
-        checks.push({ page: row.page, sourceRowId, date: amountDate, running, delta: value && (value.amountType === 'Credit' ? value.minor : -value.minor) });
     }
     if (!result.rows.some(row => row.amount > 0 && row.amountDate)) throw new Error('No valid transactions matched these columns. Check the date and amount columns against the examples.');
     for (const [index, lines] of draft.pages.entries()) {
         if (draft.markedPage !== undefined && draft.markedPage !== index + 1) continue;
-        if (!lines.length || (!hasDate.has(index + 1) && lines.some(line => line.items.some(item => looksLikeDate(item.text)) && line.items.some(item => signedMoney(item.text, targetCurrency) !== undefined)))) {
+        if (!lines.length || (!hasDate.has(index + 1) && lines.some(line => line.items.some(item => looksLikeDate(item.text)) && line.items.some(item => money(item.text, 'balance', targetCurrency) !== undefined)))) {
             result.issues.push({ page: index + 1, pageReview: true, message: 'Check this page for missing transactions.' });
         }
     }
-    const dated = checks.filter(check => check.date);
-    const dates = dated.map(check => check.date).sort();
+    const dates = result.rows.map(row => row.amountDate).filter(Boolean).sort();
     result.statementFrom = dates[0];
     result.statementTo = dates.at(-1);
-    const descending = dated.length > 1 && dated[0].date > dated[dated.length - 1].date;
-    const ordered = descending ? [...checks].reverse() : checks;
-    let compared = 0;
-    for (let index = 1; index < ordered.length; index++) {
-        const previous = ordered[index - 1];
-        const current = ordered[index];
-        if (previous.running === undefined || current.running === undefined || current.delta === undefined) continue;
-        compared++;
-        if (previous.running + current.delta !== current.running) {
-            result.issues.push({ page: current.page, sourceRowId: current.sourceRowId, reconciliation: true, message: 'This transaction does not match the change in the running balance.' });
+    return reconcileReviewedRows(result, result.rows, []);
+}
+
+function readRecognizedLayout(draft: GenericStatementDraft, layoutIndex: number, currency: CurrencyCode) {
+    const layout = draft.layouts[layoutIndex];
+    const mapping = layout.mapping;
+    if (!layout.header || mappingError(mapping)) return;
+    if (mapping.description === undefined) {
+        const identified = [mapping.date, mapping.reference, mapping.balance, mapping.debit, mapping.credit, mapping.amount, mapping.direction].filter(index => index !== undefined);
+        if (identified.length !== layout.columns.length) return;
+    }
+    let requiresBalanceCheck = mapping.mode === 'separate' && (mapping.debit === undefined || mapping.credit === undefined);
+    if (mapping.mode === 'signed' && !/^signed\b/i.test(layout.columns[mapping.amount!].label)) {
+        const amounts = readLayoutRows(draft, layoutIndex)
+            .filter(row => looksLikeDate(row.cells[mapping.date!])).map(row => row.cells[mapping.amount!]).filter(Boolean);
+        const directions = amounts.map(amount => parseMoneyParts(amount)?.direction);
+        if (!directions.some(Boolean)) return;
+        requiresBalanceCheck = directions.some(direction => !direction);
+    }
+    try {
+        const statement = parseGenericStatement(draft, layoutIndex, mapping, currency);
+        if ((!requiresBalanceCheck || statement.reconciled) && !statement.rows.some(row => row.amount === 0 || !row.amountDate)) return statement;
+    } catch (error) {
+        if (error instanceof Error && (error.message.startsWith('Only INR') || error.message.startsWith('This statement uses'))) throw error;
+    }
+}
+
+function completeMissingPages(draft: GenericStatementDraft, base: ReturnType<typeof parseGenericStatement>, layoutIndex: number, currency: CurrencyCode) {
+    const readPages = new Set(base.rows.map(row => rowPage(row.sourceRowId)));
+    const missing = [...new Set(base.issues.flatMap(issue => issue.pageReview && !readPages.has(issue.page) ? [issue.page] : []))];
+    if (!missing.length || base.rows.some(row => base.evidence?.[row.sourceRowId]?.runningPaise === undefined)) return;
+
+    const candidates = new Map<number, { rows: StatementRow[]; evidence: NonNullable<ParsedStatement['evidence']> }>();
+    const ambiguous = new Set<number>();
+    for (const [index, layout] of draft.layouts.entries()) {
+        if (index === layoutIndex || !layout.header || layout.mapping.balance === undefined) continue;
+        const pages = missing.filter(page => hasLayoutHeaderOnPage(draft, index, page));
+        if (!pages.length) continue;
+        const statement = readRecognizedLayout(draft, index, currency);
+        if (!statement) continue;
+        for (const page of pages) {
+            if (statement.issues.some(issue => issue.page === page && !issue.reconciliation)) continue;
+            const rows = statement.rows.filter(row => rowPage(row.sourceRowId) === page);
+            if (!rows.length || rows.some(row => statement.evidence?.[row.sourceRowId]?.runningPaise === undefined)) continue;
+            const evidence = Object.fromEntries(rows.map(row => [row.sourceRowId, statement.evidence![row.sourceRowId]]));
+            const existing = candidates.get(page);
+            if (existing && JSON.stringify(existing) !== JSON.stringify({ rows, evidence })) ambiguous.add(page);
+            else candidates.set(page, { rows, evidence });
         }
     }
-    if (!compared) result.issues.push({ page: result.rows.length ? checks[0].page : 1, reconciliation: true, message: 'Running balances could not be verified. Check the directions, dates and totals before importing.' });
-    result.reconciled = compared > 0 && result.issues.length === 0;
-    return result;
+    for (const page of ambiguous) candidates.delete(page);
+    if (!candidates.size) return;
+    const rows = [...base.rows, ...[...candidates.values()].flatMap(candidate => candidate.rows)]
+        .sort((first, second) => rowPage(first.sourceRowId) - rowPage(second.sourceRowId));
+    const evidence = Object.assign({}, base.evidence, ...[...candidates.values()].map(candidate => candidate.evidence));
+    const dates = rows.map(row => row.amountDate).sort();
+    const statement = reconcileReviewedRows({
+        ...base, evidence, statementFrom: dates[0], statementTo: dates.at(-1),
+        issues: base.issues.filter(issue => !candidates.has(issue.page)),
+    }, rows, []);
+    if (!statement.issues.some(issue => issue.reconciliation)) return statement;
 }
 
 export function autoMapStatement(draft: GenericStatementDraft, targetCurrency: CurrencyCode = DEFAULT_CURRENCY) {
+    for (const [layoutIndex] of draft.layouts.entries()) {
+        const statement = readRecognizedLayout(draft, layoutIndex, targetCurrency);
+        if (!statement) continue;
+        const combined = completeMissingPages(draft, statement, layoutIndex, targetCurrency);
+        return combined ? { statement: combined } : { statement, layoutIndex };
+    }
+}
+
+export function inferBalancedMapping(draft: GenericStatementDraft, currency: CurrencyCode) {
+    // An understood financial header takes precedence over inference from the numbers.
+    if (draft.layouts.some(({ mapping }) => [mapping.amount, mapping.debit, mapping.credit].some(index => index !== undefined))) return;
+
+    const sourceCount = draft.pages.flat().filter(line => line.items.some(item => looksLikeDate(item.text))
+        && line.items.some(item => /\d/.test(parseMoneyParts(item.text)?.number ?? ''))).length;
+    if (sourceCount < 3) return;
+    let verified: { layoutIndex: number; mapping: ColumnMapping; statement: ReturnType<typeof parseGenericStatement>; signature: string } | undefined;
+
     for (const [layoutIndex, layout] of draft.layouts.entries()) {
-        const mapping = layout.mapping;
-        if (!layout.header || mappingError(mapping)) continue;
-        if (mapping.mode === 'separate' && (mapping.debit === undefined || mapping.credit === undefined)) continue;
-        if (mapping.description === undefined) {
-            const identified = [mapping.date, mapping.reference, mapping.balance, mapping.debit, mapping.credit, mapping.amount, mapping.direction].filter(index => index !== undefined);
-            if (identified.length !== layout.columns.length) continue;
-        }
-        if (mapping.mode === 'signed' && !/^signed\b/i.test(layout.columns[mapping.amount!].label)) {
-            const amounts = readLayoutRows(draft, layoutIndex)
-                .filter(row => looksLikeDate(row.cells[mapping.date!])).map(row => row.cells[mapping.amount!]).filter(Boolean);
-            if (!amounts.length || !amounts.every(amount => /^(?:\s*[+−-]|\s*\([\d.,]+\)\s*$)|(?:Dr|Cr)\)?\s*$/i.test(amount))) continue;
-        }
-        try {
-            const statement = parseGenericStatement(draft, layoutIndex, mapping, targetCurrency);
-            if (statement.rows.some(row => row.amount === 0 || !row.amountDate)) continue;
-            return { statement, layoutIndex };
-        } catch (error) {
-            if (error instanceof Error && (error.message.startsWith('Only INR') || error.message.startsWith('This statement uses'))) {
-                throw error;
+        const rows = readLayoutRows(draft, layoutIndex).filter(row => row.cells.some(looksLikeDate));
+        if (rows.length !== sourceCount) continue;
+        const indices = layout.columns.map((_column, index) => index);
+        const dateColumns = indices.filter(index => rows.every(row => looksLikeDate(row.cells[index])));
+        if (dateColumns.length !== 1) continue;
+        const [date] = dateColumns;
+        const evidence = new Set(rows.map(row => dateOrderEvidence(row.cells[date])));
+        const dayFirst = evidence.has('day-first');
+        const monthFirst = evidence.has('month-first');
+        if ((dayFirst && monthFirst) || (!dayFirst && !monthFirst && evidence.has('ambiguous'))) continue;
+        const dateOrder = dayFirst ? 'day-first' : monthFirst ? 'month-first' : 'as-written';
+        if (rows.some(row => !parseDate(row.cells[date], dateOrder))) continue;
+
+        const populated = indices.filter(index => index !== date && rows.some(row => row.cells[index]));
+        const numeric = populated.filter(index => rows.every(row => blank(row.cells[index]) || money(row.cells[index], 'balance', currency) !== undefined));
+        if (numeric.length < 2 || numeric.length > 3) continue;
+        const text = populated.filter(index => !numeric.includes(index));
+        const direction = text.find(index => rows.every(row => directionOf(row.cells[index])));
+        const descriptions = text.filter(index => index !== direction);
+        if (descriptions.length > 1 || (direction !== undefined && numeric.length !== 2)) continue;
+        const [description] = descriptions;
+        if (description !== undefined && !rows.some(row => /\p{L}/u.test(row.cells[description]) && !parseMoneyParts(row.cells[description]))) continue;
+
+        for (const balance of numeric) {
+            if (!rows.every(row => money(row.cells[balance], 'balance', currency) !== undefined)) continue;
+            const [first, second] = numeric.filter(index => index !== balance);
+            const fields = { date, dateOrder, description, balance } as const;
+            const mappings: ColumnMapping[] = second === undefined
+                ? [{ ...fields, mode: direction === undefined ? 'signed' : 'typed', amount: first, direction }]
+                : [{ ...fields, mode: 'separate', debit: first, credit: second }, { ...fields, mode: 'separate', debit: second, credit: first }];
+            for (const mapping of mappings) {
+                if (rows.some(row => !transactionValue(row.cells, mapping, currency))) continue;
+                // For a plain single amount column, require independent signs or debit/credit markers.
+                if (mapping.mode === 'signed' && !rows.every(row => parseMoneyParts(row.cells[first])?.direction)) continue;
+                const statement = parseGenericStatement(draft, layoutIndex, mapping, currency);
+                if (statement.rows.length !== sourceCount || !statement.reconciled) continue;
+                const signature = JSON.stringify([statement.rows, statement.evidence]);
+                if (verified && verified.signature !== signature) return;
+                verified ??= { layoutIndex, mapping, statement, signature };
             }
         }
     }
+    if (!verified) return;
+    const { layoutIndex, mapping, statement } = verified;
+    draft.layouts[layoutIndex].mapping = mapping;
+    return { layoutIndex, statement };
 }

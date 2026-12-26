@@ -47,6 +47,7 @@ export interface StatementIssue {
     sourceExcerpt?: string;
     blocksRow?: boolean;
     reconciliation?: boolean;
+    reconciliationUnavailable?: boolean;
     pageReview?: boolean;
 }
 

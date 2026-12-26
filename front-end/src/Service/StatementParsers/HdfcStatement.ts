@@ -139,7 +139,7 @@ export const hdfcStatement: StatementParser = {
         compare('Extracted deposits', credits, result.declaredCreditPaise);
         compare('Extracted withdrawals', debits, result.declaredDebitPaise);
         if (result.openingBalancePaise !== undefined) compare('Calculated closing totals', result.openingBalancePaise + credits - debits, result.closingBalancePaise);
-        if (!comparisons) result.issues.push({ page, reconciliation: true, message: 'Statement totals could not be verified automatically.' });
+        if (!comparisons) result.issues.push({ page, reconciliation: true, reconciliationUnavailable: true, message: 'Statement totals could not be verified automatically.' });
         result.reconciled = comparisons > 0 && result.issues.length === 0;
         return result;
     },

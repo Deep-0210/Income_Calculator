@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { PositionedText } from '../../Components/Types/StatementImport';
-import { mergeScanText, retainScanLocators, scanValueNeedsReview } from './ScanLayout';
+import { mergeScanText, retainScanLocators, scanValueNeedsReview, shouldRunInitialScan } from './ScanLayout';
 import { groupLines } from './StatementText';
 
 const item = (text: string, x: number, y: number, source: 'native' | 'ocr' = 'native'): PositionedText => ({
@@ -38,4 +38,32 @@ test('keeps a previous locator on a retry only when the new position has one una
     expect(retainScanLocators([first], [shifted])[0].locator).toBe(first.locator);
     expect(retainScanLocators([first, { ...first, locator: 'p2-o2080-1040' }], [shifted])[0].locator).toBe(shifted.locator);
     expect(retainScanLocators([first], [first, shifted]).map(value => value.locator)).toEqual([first.locator, shifted.locator]);
+});
+
+test('deduplicates slight baseline-to-scan vertical offsets and keeps clean native headers', () => {
+    const native = [
+        item('Date', 42, 732.5),
+        item('Remarks', 229, 732.5),
+        item('05-06-2026', 29, 427.6),
+        item('1,000.00(Cr)', 428, 427.6),
+    ];
+    const scanned = [
+        { ...item('Date EE', 42, 732.5, 'ocr'), width: 45 },
+        { ...item('Remarks', 229, 732.5, 'ocr'), width: 42 },
+        { ...item('05-06-2026', 29, 421.5, 'ocr'), locator: 'p1-o5000-800' },
+        item('1,000.00(Cr)', 428, 421.5, 'ocr'),
+    ];
+    const lines = groupLines(mergeScanText(native, scanned));
+    expect(lines).toHaveLength(2);
+    expect(lines[0].items.map(cell => cell.text)).toEqual(['Date', 'Remarks']);
+    expect(lines[1].items[0]).toMatchObject({ text: '05-06-2026', source: 'native', locator: 'p1-o5000-800' });
+});
+
+test('skips eager OCR on readable native pages with decorative raster images while keeping OCR for image and hidden-text pages', () => {
+    expect(shouldRunInitialScan(0, 0, false, { hasRaster: true, hasHiddenText: false })).toBe(true);
+    expect(shouldRunInitialScan(120, 0, false, { hasRaster: false, hasHiddenText: false })).toBe(false);
+    expect(shouldRunInitialScan(128, 13, true, { hasRaster: true, hasHiddenText: false })).toBe(false);
+    expect(shouldRunInitialScan(12, 1, true, { hasRaster: true, hasHiddenText: false })).toBe(false);
+    expect(shouldRunInitialScan(6, 1, false, { hasRaster: true, hasHiddenText: true })).toBe(true);
+    expect(shouldRunInitialScan(10, 0, true, { hasRaster: true, hasHiddenText: false })).toBe(true);
 });

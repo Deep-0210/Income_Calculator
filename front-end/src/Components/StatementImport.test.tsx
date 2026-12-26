@@ -1,64 +1,45 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
-import type { PositionedText, SavedBankMapping } from './Types/StatementImport';
-import { inspectGenericStatement } from '../Service/StatementParsers/GenericStatementLayout';
+import type { PositionedText, PreviewRow, StatementRow } from './Types/StatementImport';
+import { prepareStatement } from '../Service/StatementParsers';
 import { ThemeContext } from '../Theme';
 import StatementImport from './StatementImport';
 
+const bank = { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'Fixture Bank' };
 const starts = [42, 140, 310, 405, 500];
-function line(page: number, y: number, cells: string[], offset = 0): PositionedText[] {
-    return cells.flatMap((text, index) => (
-        text
-            ? [{ text, page, y, x: starts[index] + offset, width: text.length * 4.5, height: 10 }]
-            : []
-    ));
-}
-
+const statementHash = 'a'.repeat(64);
+const importId = 'b'.repeat(24);
 let activePages: PositionedText[][] = [];
-let activeHash = 'a'.repeat(64);
+
+function line(y: number, cells: string[]): PositionedText[] {
+    return cells.flatMap((text, index) => text ? [{ text, page: 1, y, x: starts[index], width: text.length * 4.5, height: 10 }] : []);
+}
 
 vi.mock('../Service/PdfStatement', async () => {
     const actual = await vi.importActual<typeof import('../Service/PdfStatement')>('../Service/PdfStatement');
     return {
         ...actual,
-        readPdfStatement: vi.fn(async () => {
-            const draft = inspectGenericStatement(activePages, [612]);
-            return {
-                extraction: {
-                    statementHash: activeHash,
-                    draft,
-                    pages: [{ page: 1, rotation: 0, status: 'read' as const, source: 'native' as const }],
-                    manualStatement: {
-                        detectedCurrency: 'INR',
-                        statementHash: activeHash,
-                        parserId: 'generic-text-statement' as const,
-                        parserVersion: '1' as const,
-                        rows: [],
-                        issues: [],
-                        reconciled: false,
-                    },
-                },
-                session: {
-                    close: async () => {},
-                    redact: (text: string) => text,
-                    tableHeaders: () => [],
-                    mapTable: () => draft,
-                    retry: async () => { throw new Error('Unused'); },
-                    exclude: () => ({ statementHash: activeHash, pages: [] }),
-                    render: async () => () => ({ x: 0, y: 0 }),
-                },
-            };
-        }),
+        readPdfStatement: vi.fn(async () => ({
+            extraction: {
+                ...prepareStatement(activePages, [612]),
+                statementHash,
+                pages: [{ page: 1, rotation: 0, status: 'read' as const, source: 'native' as const }],
+            },
+            session: { close: async () => {} },
+        })),
     };
 });
 
-function json(data: unknown, status = 200) {
-    return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
-}
-
 beforeEach(() => {
     window.sessionStorage.clear();
+    activePages = [[
+        ...line(745, ['Currency: INR']),
+        ...line(700, ['Booked', 'Transfer Text', 'Movement', 'Returned', 'Total']),
+        ...line(675, ['2026-04-15', 'Opening payout', '', '150.00', '1,150.00']),
+        ...line(650, ['2026-04-16', 'Account fee', '10.00', '', '1,140.00']),
+        ...line(625, ['2026-04-17', 'Another payout', '', '25.00', '1,165.00']),
+    ]];
 });
 
 afterEach(() => {
@@ -66,247 +47,93 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
-test('saves, applies across statements, replaces, and deletes reusable bank column mappings in the import flow', async () => {
-    const bank = { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'Generic Bank' };
-    let storedMappings: SavedBankMapping[] = [];
-    const savedId = 'bbbbbbbbbbbbbbbbbbbbbbbb';
-    let importCount = 0;
+function json(data: unknown, status = 200) {
+    return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+}
 
-    activePages = [[
-        ...line(1, 745, ['Synthetic bank statement']),
-        ...line(1, 725, ['Currency: INR']),
-        ...line(1, 665, ['Booked', 'Transfer Text', 'Movement', 'Returned', 'Total']),
-        ...line(1, 640, ['02/03/2026', 'Customer receipt', '', '800.00', '1,800.00']),
-        ...line(1, 620, ['02/04/2026', 'Account fee', '40.00', '', '1,760.00']),
-    ]];
-
-    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
-        const path = new URL(url, window.location.origin).pathname;
-        const method = options?.method ?? 'GET';
-        if (path === '/api/v1/banks' && method === 'GET') return json([bank]);
-        if (path === `/api/v1/banks/${bank._id}/mappings` && method === 'GET') return json(storedMappings);
-        if (path === `/api/v1/banks/${bank._id}/mappings` && method === 'POST') {
-            const payload = JSON.parse(String(options?.body));
-            const created: SavedBankMapping = {
-                _id: savedId,
-                bankId: bank._id,
-                signature: 'c'.repeat(64),
-                createdAt: '2026-12-26T00:00:00.000Z',
-                updatedAt: '2026-12-26T00:00:00.000Z',
-                ...payload,
-            };
-            storedMappings = [created];
-            return json(created, 201);
+async function upload(statuses?: PreviewRow['status'][]) {
+    const posted = vi.fn<(rows: StatementRow[]) => void>();
+    const previewed = vi.fn<(rows: StatementRow[]) => void>();
+    const result = {
+        importId, bankId: bank._id, bankName: bank.name, statementHash, parserId: 'generic-text-statement', parserVersion: '1',
+        currency: 'INR', status: 'completed', createdAt: '2026-12-26T00:00:00.000Z', retryable: false,
+        summary: { inserted: 3, submitted: 3, alreadyImported: 0, pending: 0, failed: 0, needsReview: 0, incomeAdded: 175, expensesAdded: 10, netAdded: 165 },
+        rows: [],
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+        const pathname = new URL(url, window.location.origin).pathname;
+        if (pathname === '/api/v1/banks') return json([bank]);
+        if (pathname === ['/api/v1/banks', bank._id, 'mappings'].join('/')) return json([]);
+        if (pathname === '/api/v1/transactions/imports/preview') {
+            const { rows } = JSON.parse(String(options?.body)) as { rows: StatementRow[] };
+            previewed(rows);
+            return json({ rows: rows.map(({ sourceRowId }, index) => ({
+                sourceRowId, status: statuses?.[index] ?? 'ready', issues: [], matches: [],
+            })) });
         }
-        if (path === `/api/v1/banks/${bank._id}/mappings/${savedId}` && method === 'PUT') {
-            const payload = JSON.parse(String(options?.body));
-            const updated: SavedBankMapping = {
-                ...storedMappings[0],
-                ...payload,
-                updatedAt: '2026-12-26T01:00:00.000Z',
-            };
-            storedMappings = [updated];
-            return json(updated);
+        if (pathname === '/api/v1/transactions/imports' && options?.method === 'POST') {
+            const { rows, requestId } = JSON.parse(String(options.body)) as { rows: StatementRow[]; requestId: string };
+            posted(rows);
+            return json({ ...result, requestId }, 201);
         }
-        if (path === `/api/v1/banks/${bank._id}/mappings/${savedId}` && method === 'DELETE') {
-            storedMappings = [];
-            return json({ Message: 'Saved mapping deleted.' });
-        }
-        if (path === '/api/v1/transactions/imports/preview' && method === 'POST') {
-            const body = JSON.parse(String(options?.body));
-            return json({
-                rows: body.rows.map((row: { sourceRowId: string }) => ({
-                    sourceRowId: row.sourceRowId,
-                    status: 'ready',
-                    selectedByDefault: true,
-                    issues: [],
-                    matches: [],
-                })),
-            });
-        }
-        if (path === '/api/v1/transactions/imports' && method === 'POST') {
-            importCount++;
-            const body = JSON.parse(String(options?.body));
-            const importId = `11111111111111111111111${importCount}`;
-            return json({
-                importId,
-                requestId: body.requestId,
-                bankId: bank._id,
-                bankName: bank.name,
-                statementHash: body.statementHash,
-                parserId: body.parserId,
-                parserVersion: body.parserVersion,
-                currency: 'INR',
-                statementFrom: body.statementFrom,
-                statementTo: body.statementTo,
-                status: 'completed',
-                submitted: body.rows.length,
-                inserted: body.rows.length,
-                alreadyImported: 0,
-                pending: 0,
-                failed: 0,
-                needsReview: 0,
-                createdAt: '2026-12-26T00:00:00.000Z',
-                Message: 'Import complete.',
-                retryable: false,
-                summary: {
-                    submitted: body.rows.length,
-                    inserted: body.rows.length,
-                    alreadyImported: 0,
-                    pending: 0,
-                    failed: 0,
-                    needsReview: 0,
-                    incomeAdded: 800,
-                    expensesAdded: 40,
-                    netAdded: 760,
-                    from: '2026-02-03',
-                    to: '2026-02-04',
-                },
-                rows: body.rows.map((row: { sourceRowId: string }) => ({
-                    sourceRowId: row.sourceRowId,
-                    status: 'inserted',
-                })),
-            }, 201);
-        }
-        if (path.startsWith('/api/v1/transactions/imports/11111111111111111111111') && method === 'GET') {
-            return json({
-                importId: path.split('/').pop(),
-                requestId: crypto.randomUUID(),
-                bankId: bank._id,
-                bankName: bank.name,
-                statementHash: activeHash,
-                parserId: 'generic-text-statement',
-                parserVersion: '1',
-                currency: 'INR',
-                status: 'completed',
-                submitted: 2,
-                inserted: 2,
-                alreadyImported: 0,
-                pending: 0,
-                failed: 0,
-                needsReview: 0,
-                createdAt: '2026-12-26T00:00:00.000Z',
-                Message: 'Import complete.',
-                retryable: false,
-                summary: {
-                    submitted: 2,
-                    inserted: 2,
-                    alreadyImported: 0,
-                    pending: 0,
-                    failed: 0,
-                    needsReview: 0,
-                    incomeAdded: 800,
-                    expensesAdded: 40,
-                    netAdded: 760,
-                    from: '2026-02-03',
-                    to: '2026-02-04',
-                },
-                rows: [],
-            });
-        }
+        if (pathname === '/api/v1/transactions/imports/' + importId) return json(result);
         return json({ Message: 'Route not found' }, 404);
-    });
-    vi.stubGlobal('fetch', fetchMock);
+    }));
 
-    const router = createMemoryRouter([
-        {
-            path: '/dashboard/import',
-            element: (
-                <StatementImport
-                    profile={{ name: 'Test User', email: 'test@example.com' }}
-                    onProfileChange={() => {}}
-                    onLogout={() => {}}
-                />
-            ),
-        },
-    ], { initialEntries: ['/dashboard/import'] });
-
-    render(
-        <ThemeContext.Provider value={{ theme: 'dark', toggleTheme: () => {} }}>
-            <RouterProvider router={router} />
-        </ThemeContext.Provider>,
-    );
+    const router = createMemoryRouter([{
+        path: '/dashboard/import',
+        element: <StatementImport profile={{ name: 'Test User', email: 'test@example.com' }}
+            onProfileChange={() => {}} onLogout={() => {}} />,
+    }], { initialEntries: ['/dashboard/import'] });
+    render(<ThemeContext.Provider value={{ theme: 'dark', toggleTheme: () => {} }}><RouterProvider router={router} /></ThemeContext.Provider>);
 
     const bankSelect = await screen.findByLabelText('Bank / account');
     await waitFor(() => expect(bankSelect).toBeEnabled());
     fireEvent.change(bankSelect, { target: { value: bank._id } });
-
-    const fileInput = document.getElementById('statement-file') as HTMLInputElement;
-    const pdfFile = new File(['%PDF-1.7\n'], 'statement-1.pdf', { type: 'application/pdf' });
-    fireEvent.change(fileInput, { target: { files: [pdfFile] } });
-    fireEvent.click(screen.getByRole('button', { name: 'Read statement' }));
-
-    await screen.findByRole('heading', { name: 'Match statement columns' });
-    fireEvent.change(screen.getByLabelText('Transaction date'), { target: { value: '0' } });
-    fireEvent.change(screen.getByLabelText('Numeric date order'), { target: { value: 'month-first' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: '1' } });
-    fireEvent.change(screen.getByLabelText('Debit amount'), { target: { value: '2' } });
-    fireEvent.change(screen.getByLabelText('Credit amount'), { target: { value: '3' } });
-    fireEvent.change(screen.getByLabelText('Running balance'), { target: { value: '4' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Review mapped transactions' }));
-
-    await screen.findByText('Customer receipt');
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Import 2 transactions' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Import 2 transactions' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Confirm bank statement import' });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm import' }));
-
-    await screen.findByRole('heading', { name: 'Import complete' });
-    const saveButton = await screen.findByRole('button', { name: 'Save mapping for this bank' });
-    fireEvent.click(saveButton);
-    await screen.findByText('Saved column mapping for this bank.');
-
-    const mappingPostCall = fetchMock.mock.calls.find(
-        ([url, options]) => String(url).includes(`/api/v1/banks/${bank._id}/mappings`) && options?.method === 'POST',
-    );
-    expect(mappingPostCall).toBeTruthy();
-    const sentPayload = JSON.parse(String(mappingPostCall?.[1]?.body));
-    expect(sentPayload.columns).toHaveLength(5);
-    expect(JSON.stringify(sentPayload)).not.toMatch(/Booked|Transfer Text|Movement|Returned/);
-
-    // Second statement with slight horizontal shift (+14pt) automatically applies the saved mapping.
-    fireEvent.click(screen.getByRole('button', { name: 'Import another statement' }));
-    await screen.findByRole('heading', { name: 'Upload a statement' });
-    await screen.findByText('Saved column mappings (1)');
-
-    activeHash = 'd'.repeat(64);
-    activePages = [[
-        ...line(1, 745, ['Synthetic bank statement'], 14),
-        ...line(1, 725, ['Currency: INR'], 14),
-        ...line(1, 665, ['Booked', 'Transfer Text', 'Movement', 'Returned', 'Total'], 14),
-        ...line(1, 640, ['03/05/2026', 'March invoice', '', '500.00', '2,260.00'], 14),
-        ...line(1, 620, ['03/06/2026', 'Wire fee', '25.00', '', '2,235.00'], 14),
-    ]];
-    const secondFileInput = document.getElementById('statement-file') as HTMLInputElement;
-    fireEvent.change(secondFileInput, {
-        target: { files: [new File(['%PDF-1.7\n'], 'statement-2.pdf', { type: 'application/pdf' })] },
+    fireEvent.change(document.getElementById('statement-file')!, {
+        target: { files: [new File(['%PDF-1.7\n'], 'statement.pdf', { type: 'application/pdf' })] },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Read statement' }));
+    return { posted, previewed };
+}
 
-    await screen.findByText(/Saved mapping applied for Generic Bank/);
-    expect(screen.getByText('March invoice')).toBeInTheDocument();
-
-    // User can adjust columns and replace the saved mapping after completion.
-    fireEvent.click(screen.getByRole('button', { name: 'Adjust columns' }));
-    await screen.findByRole('heading', { name: 'Match statement columns' });
-    fireEvent.click(screen.getByRole('button', { name: 'Review mapped transactions' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Import 2 transactions' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Import 2 transactions' }));
-    const dialog2 = await screen.findByRole('dialog', { name: 'Confirm bank statement import' });
-    fireEvent.click(within(dialog2).getByRole('button', { name: 'Confirm import' }));
-
+test('infers unknown columns and imports the complete automatic preview with one confirmation', async () => {
+    const { posted } = await upload(['ready', 'already_imported', 'ready']);
+    const button = await screen.findByRole('button', { name: 'Import 2 transactions' });
+    const preview = screen.getByRole('table', { name: 'Parsed transactions' });
+    expect(within(preview).getByText('Account fee')).toBeVisible();
+    expect(within(preview).getByText('Already imported')).toBeVisible();
+    expect(within(preview).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByText('Match statement columns')).not.toBeInTheDocument();
+    expect(posted).not.toHaveBeenCalled();
+    fireEvent.click(button);
     await screen.findByRole('heading', { name: 'Import complete' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace saved mapping' }));
-    await screen.findByText('Updated saved column mapping for this bank.');
-    expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining(`/api/v1/banks/${bank._id}/mappings/${savedId}`),
-        expect.objectContaining({ method: 'PUT' }),
-    );
+    expect(posted).toHaveBeenCalledExactlyOnceWith(expect.arrayContaining([
+        expect.objectContaining({ amountDate: '2026-04-15', amountType: 'Credit', amount: 150 }),
+        expect.objectContaining({ amountDate: '2026-04-17', amountType: 'Credit', amount: 25 }),
+    ]));
+    expect(posted.mock.calls[0][0]).toHaveLength(2);
+});
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete saved mapping' }));
-    await screen.findByText('Removed saved column mapping for this bank.');
-    expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining(`/api/v1/banks/${bank._id}/mappings/${savedId}`),
-        expect.objectContaining({ method: 'DELETE' }),
-    );
+test('shows an unsupported-format message and stays on upload for ambiguous input', async () => {
+    activePages = [[
+        ...line(745, ['Currency: INR']),
+        ...line(700, ['Booked', 'Transfer Text', 'Movement', 'Returned', 'Total']),
+        ...line(675, ['03/04/2026', 'Opening payout', '', '150.00', '1,150.00']),
+        ...line(650, ['04/05/2026', 'Account fee', '10.00', '', '1,140.00']),
+        ...line(625, ['05/06/2026', 'Another payout', '', '25.00', '1,165.00']),
+    ]];
+    const { posted, previewed } = await upload();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Could not read this statement format/);
+    expect(screen.getByRole('button', { name: 'Read statement' })).toBeEnabled();
+    expect(screen.queryByRole('heading', { name: 'Match statement columns' })).not.toBeInTheDocument();
+    expect(posted).not.toHaveBeenCalled();
+    expect(previewed).not.toHaveBeenCalled();
+});
+
+test('does not let part of the statement save if possible duplicates require review', async () => {
+    const { posted } = await upload(['ready', 'possible_duplicate', 'ready']);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/may already exist/);
+    expect(screen.queryByRole('button', { name: /^Import \d transaction/ })).not.toBeInTheDocument();
+    expect(posted).not.toHaveBeenCalled();
 });

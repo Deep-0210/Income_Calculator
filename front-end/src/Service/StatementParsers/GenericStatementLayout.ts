@@ -1,6 +1,6 @@
 import { PagePosition, ParsedStatement, PositionedText } from '../../Components/Types/StatementImport';
 import { containsPagePoint, PageBounds, sameSourceLine } from '../StatementPageGeometry';
-import { display, groupLines, Line, lineText, money, statementMetadata } from './StatementText';
+import { currencyMarkers, display, groupLines, Line, lineText, parseMoneyParts, statementMetadata } from './StatementText';
 import { dateOrderEvidence, DateOrder, looksLikeDate } from './GenericStatementDates';
 
 export type ColumnRole = 'date' | 'valueDate' | 'description' | 'reference' | 'debit' | 'credit' | 'amount' | 'direction' | 'balance';
@@ -59,36 +59,29 @@ export interface MarkedTableArea {
 }
 
 const labels: Record<ColumnRole, RegExp> = {
-    date: /^(?:date(?: time)?|(?:transaction|txn|tran|trans|posting|posted|booking|book|entry|trade|trn) date(?: time)?|date of transaction|paid on)$/,
-    valueDate: /^(?:value|effective|settlement) date$/,
-    description: /^(?:description|transaction description|details|transaction details|txn details|details of transaction|narration|narrative|particulars|remarks|transaction remarks|notes|memo|payment details|merchant|payee)$/,
+    date: /^(?:date(?: time)?|(?:transaction|txn|tran|trans|posting|posted|booking|book|entry|trade|trn|operation) date(?: time)?|date of transaction|date (?:d operation|operation)|paid on|buchungstag|buchungsdatum|fecha(?: de operacion)?|data (?:da operacao|movimento))$/,
+    valueDate: /^(?:(?:value|effective|settlement) date|valuta|wertstellung|date de valeur|fecha valor|data valor)$/,
+    description: /^(?:description|transaction description|details|transaction details|txn details|details of transaction|narration|narrative|transaction narrative|particulars|remarks|transaction remarks|notes|memo|payment details|merchant|payee|verwendungszweck|buchungstext|concepto|libelle(?: de l operation)?|descricao|historico)$/,
     reference: /^(?:(?:transaction|txn|tran|chq|cheque|utr|ref|reference)(?: (?:no|number|id|ref|reference))?|chq ref(?: no)?|cheque reference|bank reference)$/,
-    debit: /^(?:(?:debit|debits|withdrawal|withdrawals|money out|paid out|outflow|dr)(?: (?:amount|amt))?|amount debited)$/,
-    credit: /^(?:(?:credit|credits|deposit|deposits|money in|paid in|inflow|cr)(?: (?:amount|amt))?|amount credited)$/,
-    amount: /^(?:(?:signed|transaction|txn|net) )?(?:amount|amt)$/,
+    debit: /^(?:(?:debit|debits|withdrawal|withdrawals|money out|paid out|outflow|dr)(?: (?:amount|amt))?|amount debited|ausgaben|soll|lastschrift|cargo|debito|saidas?)$/,
+    credit: /^(?:(?:credit|credits|deposit|deposits|money in|paid in|inflow|cr)(?: (?:amount|amt))?|amount credited|einnahmen|haben|gutschrift|abono|credito|entradas?)$/,
+    amount: /^(?:(?:(?:signed|transaction|txn|net) )?(?:amount|amt)|betrag|umsatz|montant|importe|valor)$/,
     direction: /^(?:type|transaction type|txn type|direction|dr cr|cr dr|d c|c d|debit credit|credit debit|indicator|transaction indicator)$/,
-    balance: /^(?:(?:running|available|closing|current|account|ledger) )?balance$/,
+    balance: /^(?:(?:(?:running|available|closing|current|account|ledger) )?balance|saldo|kontostand|solde)$/,
 };
 
-const currencyTag = /(?:([€£¥$])|\b(INR|USD|EUR|GBP|AED|CAD|AUD|SGD|CHF|JPY|KWD|NZD|CNY|HKD|SAR|QAR|ZAR|BHD|OMR)\b)/i;
-const currencyColumnHeader = /\b(?:amount|amt|balance|debit|credit|withdrawal|deposit)\b/i;
-const heading = (value: string) => display(value.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/\b(?:inr|rs|usd|eur|gbp|aed|cad|aud|sgd|chf|jpy|kwd)\b|[₹$€£¥]/g, ' ').replace(/[^a-z]+/g, ' '));
+const amountRoles = new Set<ColumnRole | undefined>(['amount', 'balance', 'debit', 'credit']);
+const heading = (value: string) => display(value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\([^)]*\)|\b(?:dd|mm|yyyy|yy)(?:\s*[/.-]\s*(?:dd|mm|yyyy|yy)){1,2}\b/g, ' ')
+    .replace(/\b(?:inr|rs|usd|eur|gbp|aed|cad|aud|sgd|chf|jpy|kwd|nzd|cny|hkd|sar|qar|zar|bhd|omr)\b|(?:us|ca|au?|s)?\$|[₹€£¥]/g, ' ').replace(/[^a-z]+/g, ' '));
 function extractHeaderCurrency(columns: LayoutColumn[]): string | undefined {
-    for (const column of columns) {
-        if (!currencyColumnHeader.test(column.label)) continue;
-        const match = currencyTag.exec(column.label);
-        if (!match) continue;
-        if (match[2]) return match[2].toUpperCase();
-        if (match[1] === '$') return 'USD';
-        if (match[1] === '€') return 'EUR';
-        if (match[1] === '£') return 'GBP';
-        if (match[1] === '¥') return 'JPY';
-    }
-    return undefined;
+    const markers = columns.filter(column => amountRoles.has(columnRole(column.label)))
+        .flatMap(column => currencyMarkers(column.label));
+    return markers.find(marker => marker !== '$' && marker !== '¥') ?? markers[0];
 }
 export const columnRole = (value: string) => (Object.keys(labels) as ColumnRole[]).find(key => labels[key].test(heading(value)));
 const headerKey = (columns: LayoutColumn[]) => columns.map(column => column.label.toLowerCase()).join('\u0001');
-const numeric = (value: string) => money(value, 'balance', 'KWD') !== undefined || /^(?:\(?[-+−]?(?:[$€£¥]|Rs\.?|₹)?\s*[\d,.]+(?:\s*\(?[DC]R\)?)?\)?)$/i.test(value.trim());
+const numeric = (value: string) => /\d/.test(parseMoneyParts(value)?.number ?? '');
 const rightEdge = (item: PositionedText) => item.x + item.width;
 const fallbackWidth = (lines: Line[]) => Math.max(595, ...lines.flatMap(line => line.items.map(item => rightEdge(item) + 25)));
 
@@ -115,8 +108,10 @@ export function readLayoutRows(draft: GenericStatementDraft, layoutIndex: number
     if (layout.markedRows) return layout.markedRows;
     return draft.pages.flatMap((lines, page) => {
         let matching: { columns: LayoutColumn[]; bottom: number } | undefined;
-        if (layout.header) for (let index = 0; index < lines.length && !matching; index++) {
-            matching = headersAt(lines, index).find(header => headerKey(header.columns) === layout.header?.key);
+        if (layout.header) {
+            const headers = lines.flatMap((_, index) => headersAt(lines, index));
+            matching = matchingHeader(layout, headers);
+            if (!matching && headers.some(header => isTransactionHeader(header.columns))) return [];
         }
         const columns = matching?.columns ?? layout.columns;
         return lines.flatMap((line, index) => {
@@ -124,6 +119,26 @@ export function readLayoutRows(draft: GenericStatementDraft, layoutIndex: number
             if (layout.header && page < layout.header.page) return [];
             return [{ page: page + 1, line: index + 1, cells: readCells(line, columns), items: line.items }];
         });
+    });
+}
+
+function matchingHeader(layout: TableLayout, headers: ReturnType<typeof headersAt>) {
+    return headers.find(header => headerKey(header.columns) === layout.header?.key)
+        ?? headers.find(header => isTransactionHeader(header.columns) && equivalentColumns(layout.columns, header.columns));
+}
+
+export function hasLayoutHeaderOnPage(draft: GenericStatementDraft, layoutIndex: number, page: number) {
+    const lines = draft.pages[page - 1];
+    return Boolean(matchingHeader(draft.layouts[layoutIndex], lines.flatMap((_, index) => headersAt(lines, index))));
+}
+
+function equivalentColumns(expected: LayoutColumn[], detected: LayoutColumn[]) {
+    if (expected.length !== detected.length) return false;
+    const roles = expected.map(column => columnRole(column.label));
+    return expected.every((column, index) => {
+        const role = roles[index];
+        if (!role || roles.indexOf(role) !== roles.lastIndexOf(role)) return heading(column.label) === heading(detected[index].label);
+        return role === columnRole(detected[index].label);
     });
 }
 
@@ -232,7 +247,42 @@ function mappedColumns(columns: LayoutColumn[]): ColumnMapping {
 }
 
 function headerColumns(line: Line) {
-    return line.items.map(item => ({ label: display(item.text), x: item.x, right: rightEdge(item) }));
+    const columns: LayoutColumn[] = [];
+    for (const item of line.items) {
+        const label = display(item.text);
+        const right = rightEdge(item);
+        const previous = columns.at(-1);
+        // Rejoin trailing currency symbol/paren punctuation split by embedded currency glyphs (e.g. "Amount(" + ")").
+        if (previous && /^[)₹$€£¥]+$/.test(label) && item.x - previous.right <= 14) {
+            previous.label = `${previous.label}${label}`;
+            previous.right = Math.max(previous.right, right);
+        } else {
+            columns.push({ label, x: item.x, right });
+        }
+    }
+    return columns;
+}
+
+function mergeHeaderRow(topColumns: LayoutColumn[], bottomColumns: LayoutColumn[], allowStaggered = false) {
+    const matched = new Set<LayoutColumn>();
+    const combined = topColumns.map(column => {
+        const columnCenter = (column.x + column.right) / 2;
+        const aligned = bottomColumns.find(item => {
+            if (matched.has(item)) return false;
+            const itemCenter = (item.x + item.right) / 2;
+            const overlap = Math.min(item.right, column.right) - Math.max(item.x, column.x);
+            const minWidth = Math.min(item.right - item.x, column.right - column.x);
+            return Math.abs(item.x - column.x) <= 10
+                || Math.abs(itemCenter - columnCenter) <= 12
+                || overlap > Math.min(7, minWidth * 0.5);
+        });
+        if (!aligned) return column;
+        matched.add(aligned);
+        return { label: `${column.label} ${aligned.label}`, x: Math.min(column.x, aligned.x), right: Math.max(column.right, aligned.right) };
+    });
+    if (!matched.size && !allowStaggered) return undefined;
+    combined.push(...bottomColumns.filter(column => !matched.has(column)));
+    return combined.sort((a, b) => a.x - b.x);
 }
 
 function headersAt(lines: Line[], index: number) {
@@ -241,23 +291,30 @@ function headersAt(lines: Line[], index: number) {
     if (hasData(top)) return [];
     const topColumns = headerColumns(top);
     const options = [{ columns: topColumns, bottom: index }];
-    const below = lines[index + 1];
-    if (!below || top.y - below.y > 17 || hasData(below)) return options;
-    const bottomColumns = headerColumns(below);
-    const matched = new Set<LayoutColumn>();
-    const combined = topColumns.map(column => {
-        const aligned = bottomColumns.find(item => !matched.has(item) && (
-            Math.abs(item.x - column.x) <= 10 || Math.min(item.right, column.right) - Math.max(item.x, column.x) > 7
-        ));
-        if (!aligned) return column;
-        matched.add(aligned);
-        return { label: `${column.label} ${aligned.label}`, x: Math.min(column.x, aligned.x), right: Math.max(column.right, aligned.right) };
-    });
-    if (matched.size > 0) {
-        combined.push(...bottomColumns.filter(column => !matched.has(column)));
-        options.push({ columns: combined.sort((a, b) => a.x - b.x), bottom: index + 1 });
+    const second = lines[index + 1];
+    if (!second || top.y - second.y > 17 || hasData(second)) return options;
+    const tightPair = top.y - second.y <= 12 && topColumns.length >= 2 && second.items.length >= 2;
+    const twoLine = mergeHeaderRow(topColumns, headerColumns(second), tightPair);
+    if (twoLine) options.push({ columns: twoLine, bottom: index + 1 });
+    const third = lines[index + 2];
+    if (twoLine && third && second.y - third.y <= 17 && !hasData(third)) {
+        const tightThird = second.y - third.y <= 12 && third.items.length >= 2;
+        const threeLine = mergeHeaderRow(twoLine, headerColumns(third), tightThird);
+        if (threeLine) options.push({ columns: threeLine, bottom: index + 2 });
     }
     return options;
+}
+
+export function hasColumnHeader(items: PositionedText[]) {
+    const lines = groupLines(items);
+    return lines.some((_, index) => headersAt(lines, index).some(({ columns }) => isTransactionHeader(columns)));
+}
+
+function isTransactionHeader(columns: LayoutColumn[]) {
+    if (columns.length < 2 || columns.length > 14) return false;
+    const roles = columns.map(column => columnRole(column.label));
+    return (roles.includes('date') || roles.includes('valueDate'))
+        && roles.some(role => role === 'debit' || role === 'credit' || role === 'amount');
 }
 
 function sampleColumns(lines: Line[]) {
@@ -287,7 +344,7 @@ export function inspectGenericStatement(pages: PositionedText[][], pageWidths?: 
         const hasAmount = roles.some(value => value === 'debit' || value === 'credit' || value === 'amount');
         const nearby = firstData[pageIndex] > bottom && firstData[pageIndex] - bottom <= 3;
         if (!(hasDate && hasAmount) && !(nearby && columns.length >= 3)) return [];
-        const score = (hasDate && hasAmount ? 20 : 0) + roles.filter(Boolean).length;
+        const score = ((hasDate && hasAmount ? 20 : 0) + roles.filter(Boolean).length) * 10 - (bottom - index);
         return [{ columns, key: headerKey(columns), page: pageIndex, score, headerCurrency: extractHeaderCurrency(columns) }];
     }))).sort((a, b) => b.score - a.score);
     for (const header of headers) {

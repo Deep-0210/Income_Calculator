@@ -165,11 +165,6 @@ function evaluateCandidate(
     }
     const layout = draft.layouts[layoutIndex];
     if (!layout || layout.hasHeader !== saved.hasHeader) return undefined;
-    const detectedCurrency = draft.headerCurrency ?? draft.metadata.detectedCurrency;
-    if (detectedCurrency && detectedCurrency !== targetCurrency) {
-        return undefined;
-    }
-
     const detectedColumns = normalizeLayoutColumns(layout);
     const alignment = measureStructureDistance(detectedColumns, saved.columns);
     if (!alignment) return undefined;

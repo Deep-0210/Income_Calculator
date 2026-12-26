@@ -3,10 +3,11 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { PagePosition, ParsedStatement, PositionedText, StatementPage, StatementReadProgress } from '../Components/Types/StatementImport';
 import { CurrencyCode, DEFAULT_CURRENCY } from '../Utils/currency';
 import { prepareStatement, StatementTableError } from './StatementParsers';
-import { hasTransactionLine, mergeScanText, retainScanLocators } from './StatementParsers/ScanLayout';
+import { countTransactionLines, hasTransactionLine, mergeScanText, PageRasterSurface, retainScanLocators, shouldRunInitialScan } from './StatementParsers/ScanLayout';
+export { shouldRunInitialScan, type PageRasterSurface };
 import { currencyMismatchMessage } from './StatementParsers/GenericStatement';
 import { groupLines, lineText, statementMetadata } from './StatementParsers/StatementText';
-import { GenericStatementDraft, MarkedTableArea, markedHeaderOptions, markedTableDraft } from './StatementParsers/GenericStatementLayout';
+import { GenericStatementDraft, hasColumnHeader, MarkedTableArea, markedHeaderOptions, markedTableDraft } from './StatementParsers/GenericStatementLayout';
 import { originalPagePosition, PageBounds, renderStatementPage } from './StatementPageGeometry';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
@@ -21,10 +22,12 @@ type ReportProgress = (progress: StatementReadProgress) => void;
 type PageContent = {
     page: PDFPageProxy;
     native: PositionedText[];
+    normalized: PositionedText[];
     scan?: PositionedText[];
     rotation: number;
     width: number;
     excluded: boolean;
+    hasRaster: boolean;
     attemptedScan: boolean;
 };
 
@@ -94,35 +97,55 @@ async function extractNative(page: PDFPageProxy, countItem: () => void) {
     }
 }
 
-async function hasRasterTable(page: PDFPageProxy) {
+async function inspectPageSurface(page: PDFPageProxy): Promise<PageRasterSurface> {
     const operators = await page.getOperatorList();
     const [left, bottom, right, top] = page.view;
-    const stack: number[][] = [];
+    const stack: { transform: number[]; textMode: number }[] = [];
     let transform = [1, 0, 0, 1];
+    let textMode = 0;
+    let visibleTextOps = 0;
+    let hiddenTextOps = 0;
+    let hasRaster = false;
     function applyMatrix([a, b, c, d]: number[]) {
         const [x1, y1, x2, y2] = transform;
         transform = [x1 * a + x2 * b, y1 * a + y2 * b, x1 * c + x2 * d, y1 * c + y2 * d];
     }
-    return operators.fnArray.some((kind, index) => {
+    for (let index = 0; index < operators.fnArray.length; index++) {
+        const kind = operators.fnArray[index];
         const args = operators.argsArray[index];
         if (kind === OPS.save || kind === OPS.paintFormXObjectBegin) {
-            stack.push(transform);
+            stack.push({ transform, textMode });
             if (kind === OPS.paintFormXObjectBegin && Array.isArray(args?.[0])) applyMatrix(args[0]);
         } else if (kind === OPS.restore || kind === OPS.paintFormXObjectEnd) {
-            transform = stack.pop() ?? [1, 0, 0, 1];
+            const saved = stack.pop();
+            transform = saved?.transform ?? [1, 0, 0, 1];
+            textMode = saved?.textMode ?? 0;
         } else if (kind === OPS.transform) {
             applyMatrix(args);
-        } else if (kind === OPS.paintImageXObject || kind === OPS.paintInlineImageXObject || kind === OPS.paintImageMaskXObject) {
+        } else if (kind === OPS.setTextRenderingMode) {
+            textMode = typeof args?.[0] === 'number' ? args[0] : 0;
+        } else if (
+            kind === OPS.showText
+            || kind === OPS.showSpacedText
+            || kind === OPS.nextLineShowText
+            || kind === OPS.nextLineSetSpacingShowText
+        ) {
+            if (textMode === 3) hiddenTextOps++;
+            else visibleTextOps++;
+        } else if (
+            !hasRaster
+            && (kind === OPS.paintImageXObject || kind === OPS.paintInlineImageXObject || kind === OPS.paintImageMaskXObject)
+        ) {
             const [width, height] = kind === OPS.paintImageXObject ? [args[1], args[2]] : [args[0]?.width, args[0]?.height];
             const [a, b, c, d] = transform;
             // Image pixel dimensions alone would mistake high-resolution logos for scanned tables.
             const drawnWidth = Math.hypot(a, b);
             const drawnHeight = Math.hypot(c, d);
-            return width >= 300 && height >= 150 && drawnWidth >= (right - left) / 3
+            hasRaster = width >= 300 && height >= 150 && drawnWidth >= (right - left) / 3
                 && (drawnHeight >= 65 || Math.abs(a * d - b * c) >= (right - left) * (top - bottom) / 12);
         }
-        return false;
-    });
+    }
+    return { hasRaster, hasHiddenText: hiddenTextOps > visibleTextOps };
 }
 
 export async function readPdfStatement(
@@ -167,7 +190,7 @@ export async function readPdfStatement(
         function tableItems(number: number) {
             const content = contents[number - 1];
             if (!content || content.excluded) throw new Error('Include this page before marking its table.');
-            return content.scan ?? normalizeNative(content.native, content.page, content.rotation);
+            return content.scan ?? content.normalized;
         }
 
         async function scan(
@@ -181,7 +204,7 @@ export async function readPdfStatement(
                 ocr ??= module.createStatementOcr();
                 const scanned = await ocr.recognize(page, content.rotation, dpi, scanSignal, update);
                 if (scanned.length > 10_000) throw new Error('Too many text items on this scan');
-                return mergeScanText(normalizeNative(content.native, page, content.rotation), scanned);
+                return mergeScanText(normalizeNative(content.native, page, content.rotation), scanned, targetCurrency);
             } catch {
                 requestSignal.throwIfAborted();
                 lifetime.signal.throwIfAborted();
@@ -190,20 +213,20 @@ export async function readPdfStatement(
         }
 
         function analyze(): StatementExtraction {
-            const tokens = contents.map(content => content.excluded ? [] : content.scan ?? content.native);
+            const tokens = contents.map(content => content.excluded ? [] : content.scan ?? content.normalized);
             const pages: StatementPage[] = contents.map((content, index) => {
                 const source = content.attemptedScan ? (content.native.length ? 'mixed' : 'ocr') : 'native';
                 let status: StatementPage['status'] = 'needs-review';
                 if (content.excluded) status = 'excluded';
                 else if (!content.attemptedScan || content.scan !== undefined) {
-                    if (hasTransactionLine(tokens[index])) status = 'read';
+                    if (hasTransactionLine(tokens[index], targetCurrency)) status = 'read';
                     else if (groupLines(tokens[index]).some(line => /^(?:no transactions(?: found| to display| in this period)?|no activity)[.!]?$/i.test(lineText(line)))) {
                         status = 'no-transactions';
                     }
                 }
                 return { page: index + 1, source, status, rotation: content.rotation };
             });
-            details = statementMetadata(contents.flatMap(({ native, scan }) => groupLines(scan ?? native).map(lineText)));
+            details = statementMetadata(contents.flatMap(({ normalized, scan }) => groupLines(scan ?? normalized).map(lineText)));
             if (details.metadata.detectedCurrency && details.metadata.detectedCurrency !== targetCurrency) {
                 return { statementHash, pages, error: currencyMismatchMessage(details.metadata.detectedCurrency, targetCurrency) };
             }
@@ -246,8 +269,20 @@ export async function readPdfStatement(
                 }), pageSignal);
                 const rotation = page.rotate;
                 const width = page.getViewport({ scale: 1, rotation }).width;
-                const attemptedScan = !native.length || await interruptible(hasRasterTable(page), pageSignal);
-                const content: PageContent = { page, native, rotation, width, attemptedScan, excluded: false };
+                const normalized = normalizeNative(native, page, rotation);
+                const surface = !native.length
+                    ? { hasRaster: true, hasHiddenText: false }
+                    : await interruptible(inspectPageSurface(page), pageSignal);
+                const attemptedScan = shouldRunInitialScan(
+                    native.length,
+                    countTransactionLines(normalized, targetCurrency),
+                    hasColumnHeader(normalized),
+                    surface,
+                );
+                const content: PageContent = {
+                    page, native, normalized, rotation, width, excluded: false,
+                    hasRaster: surface.hasRaster, attemptedScan,
+                };
                 if (attemptedScan) content.scan = await scan(page, content, 150, signal, report);
                 textItems += content.scan?.length ?? 0;
                 if (textItems > maximumTextItems) throw new Error('This PDF contains too much text. Try a smaller statement.');
@@ -258,9 +293,72 @@ export async function readPdfStatement(
         }
         signal.throwIfAborted();
 
-        const extraction = analyze();
+        let extraction = analyze();
         if (extraction.error?.startsWith('Only INR') || extraction.error?.startsWith('This statement uses')) {
             return { extraction };
+        }
+        // Tier 2 targeted fallback: if a native page with large raster images still failed Tier 1 extraction,
+        // run OCR only on that failed page without disturbing already-verified native pages.
+        let reranFailedPage = false;
+        for (let index = 0; index < contents.length; index++) {
+            const content = contents[index];
+            const pageInfo = extraction.pages[index];
+            if (content.excluded || content.attemptedScan || !content.hasRaster || pageInfo.status !== 'needs-review') continue;
+            const pageSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+            const page = await interruptible(pdf.getPage(index + 1), pageSignal);
+            try {
+                content.attemptedScan = true;
+                content.scan = await scan(page, content, 150, signal, report);
+                textItems += content.scan?.length ?? 0;
+                if (textItems > maximumTextItems) throw new Error('This PDF contains too much text. Try a smaller statement.');
+                reranFailedPage = true;
+            } finally {
+                page.cleanup();
+            }
+        }
+        if (reranFailedPage) {
+            extraction = analyze();
+            if (extraction.error?.startsWith('Only INR') || extraction.error?.startsWith('This statement uses')) {
+                return { extraction };
+            }
+        }
+
+        // A scan can be sideways even when the PDF page itself has no rotation metadata.
+        const angles = [90, 270, 180];
+        let rotationRetries = 0;
+        let rotatedPage = false;
+        for (const [index, content] of contents.entries()) {
+            if (rotationRetries >= 12) break;
+            if (!content.hasRaster || extraction.pages[index].status !== 'needs-review'
+                || hasTransactionLine(content.scan ?? content.normalized, targetCurrency)) continue;
+
+            const page = await interruptible(pdf.getPage(index + 1), AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]));
+            try {
+                for (const angle of angles) {
+                    if (rotationRetries >= 12) break;
+                    rotationRetries++;
+                    const rotation = (content.rotation + angle) % 360;
+                    const updated = {
+                        ...content, rotation, attemptedScan: true,
+                        width: page.getViewport({ scale: 1, rotation }).width,
+                        normalized: normalizeNative(content.native, page, rotation),
+                    };
+                    const scanned = await scan(page, updated, 180, signal, report);
+                    if (!scanned || !hasTransactionLine(scanned, targetCurrency)) continue;
+                    textItems += scanned.length - (content.scan?.length ?? 0);
+                    if (textItems > maximumTextItems) throw new Error('This PDF contains too much text. Try a smaller statement.');
+                    contents[index] = { ...updated, scan: scanned };
+                    angles.sort((first, second) => Number(second === angle) - Number(first === angle));
+                    rotatedPage = true;
+                    break;
+                }
+            } finally {
+                page.cleanup();
+            }
+        }
+        if (rotatedPage) {
+            extraction = analyze();
+            if (extraction.error?.startsWith('Only INR') || extraction.error?.startsWith('This statement uses')) return { extraction };
         }
         retainSession = true;
         return {
@@ -277,12 +375,19 @@ export async function readPdfStatement(
                     const content = contents[number - 1];
                     const rotation = rotate ? (content.rotation + 90) % 360 : content.rotation;
                     const width = page.getViewport({ scale: 1, rotation }).width;
-                    const updated = { ...content, rotation, width, attemptedScan: true, excluded: false };
+                    const updated = {
+                        ...content,
+                        normalized: normalizeNative(content.native, page, rotation),
+                        rotation,
+                        width,
+                        attemptedScan: true,
+                        excluded: false,
+                    };
                     try {
                         updated.scan = await scan(page, updated, 220, requestSignal, progress);
                         if (updated.scan && content.scan) updated.scan = retainScanLocators(content.scan, updated.scan);
                         // Keep the earlier readable extraction if retry failed to produce a table.
-                        if (updated.scan && hasTransactionLine(updated.scan) || !content.scan || !hasTransactionLine(content.scan)) {
+                        if (updated.scan && hasTransactionLine(updated.scan, targetCurrency) || !content.scan || !hasTransactionLine(content.scan, targetCurrency)) {
                             contents[number - 1] = updated;
                         }
                         return analyze();

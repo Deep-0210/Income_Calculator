@@ -4,8 +4,7 @@ import { LuEye, LuEyeOff, LuFileUp, LuPlus } from 'react-icons/lu';
 import { DEFAULT_CURRENCY } from '../../Utils/currency';
 import BankEditor from '../BankEditor';
 import { ReadProgress } from './ImportPages';
-import { describeSavedMapping } from '../../Service/StatementParsers/SavedMapping';
-import type { SavedBankMapping, StatementReadProgress } from '../Types/StatementImport';
+import type { StatementReadProgress } from '../Types/StatementImport';
 import { Bank } from '../Types/Type';
 
 interface ImportUploadProps {
@@ -13,9 +12,6 @@ interface ImportUploadProps {
     bankId: string;
     loadingBanks: boolean;
     bankError: string;
-    savedMappings: SavedBankMapping[];
-    deletingMappingId?: string;
-    mappingError?: string;
     file: File | null;
     password: string;
     protectedPdf: boolean;
@@ -29,7 +25,6 @@ interface ImportUploadProps {
     onBankAdded: (bank: Bank) => void;
     onBankUpdated: (bank: Bank) => void;
     onBankDeleted: (bankId: string) => void;
-    onDeleteMapping: (mappingId: string) => void;
     onRetryBanks: () => void;
     onChooseFiles: (files: FileList | null) => void;
     onClearDraft: () => void;
@@ -45,9 +40,6 @@ export default function ImportUpload(props: ImportUploadProps) {
         bankId,
         loadingBanks,
         bankError,
-        savedMappings,
-        deletingMappingId,
-        mappingError,
         file,
         password,
         protectedPdf,
@@ -61,7 +53,6 @@ export default function ImportUpload(props: ImportUploadProps) {
         onBankAdded,
         onBankUpdated,
         onBankDeleted,
-        onDeleteMapping,
         onRetryBanks,
         onChooseFiles,
         onClearDraft,
@@ -119,28 +110,6 @@ export default function ImportUpload(props: ImportUploadProps) {
                             Retry
                         </button>
                     </p>
-                )}
-                {hasSelectedBank && savedMappings.length > 0 && (
-                    <details className="import-saved-mappings">
-                        <summary>Saved column mappings ({savedMappings.length})</summary>
-                        <ul className="import-matches">
-                            {savedMappings.map(mapping => (
-                                <li key={mapping._id}>
-                                    <span>{describeSavedMapping(mapping)}</span>
-                                    <button
-                                        type="button"
-                                        className="dashboard-text-action"
-                                        disabled={reading || deletingMappingId === mapping._id}
-                                        aria-label={`Delete saved mapping (${describeSavedMapping(mapping)})`}
-                                        onClick={() => onDeleteMapping(mapping._id)}
-                                    >
-                                        {deletingMappingId === mapping._id ? 'Deleting…' : 'Delete'}
-                                    </button>
-                                </li>
-                            ))}
-                        </ul>
-                        {mappingError && <p role="alert" className="dashboard-field-error">{mappingError}</p>}
-                    </details>
                 )}
             </div>
 

@@ -63,6 +63,26 @@
       "replayExpectedInserts": 0
     },
     {
+      "fixture": "statement-watermarked-multiline.pdf",
+      "bankFormat": "inr-savings-statement",
+      "extractionMode": "native",
+      "language": "eng",
+      "rotation": 0,
+      "currency": "INR",
+      "dateFormat": "DD-MM-YYYY",
+      "amountFormat": "watermarked-3line-staggered-header-drcr",
+      "expectedRows": 6,
+      "pageToRowCount": { "1": 2, "2": 2, "3": 2 },
+      "expectedCreditMinor": "1800000",
+      "expectedDebitMinor": "251062",
+      "expectedNetMinor": "1548938",
+      "reconciled": true,
+      "requiresColumnMapping": false,
+      "manualCorrectionsExpected": 0,
+      "falseDuplicatesExpected": 0,
+      "replayExpectedInserts": 0
+    },
+    {
       "fixture": "statement-100-rows.pdf",
       "bankFormat": "hdfc-text",
       "extractionMode": "native",
@@ -104,6 +124,31 @@
       "replayExpectedInserts": 0
     },
     {
+      "fixture": "statement-unfamiliar-columns.pdf",
+      "bankFormat": "generic-text-statement",
+      "extractionMode": "native",
+      "language": "eng",
+      "rotation": 0,
+      "currency": "INR",
+      "dateFormat": "YYYY-MM-DD",
+      "amountFormat": "unfamiliar-split-columns-inferred-from-balances",
+      "expectedRows": 3,
+      "pageToRowCount": { "1": 3 },
+      "expectedCreditMinor": "17500",
+      "expectedDebitMinor": "1000",
+      "expectedNetMinor": "16500",
+      "exactRows": [
+        { "sourceRowId": "p1-r3", "amountDate": "2026-04-15", "description": "Opening payout", "amountType": "Credit", "amountMinor": 15000, "balanceMinor": 115000 },
+        { "sourceRowId": "p1-r4", "amountDate": "2026-04-16", "description": "Account fee", "amountType": "Debit", "amountMinor": 1000, "balanceMinor": 114000 },
+        { "sourceRowId": "p1-r5", "amountDate": "2026-04-17", "description": "Another payout", "amountType": "Credit", "amountMinor": 2500, "balanceMinor": 116500 }
+      ],
+      "reconciled": true,
+      "requiresColumnMapping": false,
+      "manualCorrectionsExpected": 0,
+      "falseDuplicatesExpected": 0,
+      "replayExpectedInserts": 0
+    },
+    {
       "fixture": "statement-regional-drcr-inr.pdf",
       "bankFormat": "generic-text-statement",
       "extractionMode": "native",
@@ -117,6 +162,11 @@
       "expectedCreditMinor": "270000",
       "expectedDebitMinor": "45050",
       "expectedNetMinor": "224950",
+      "exactRows": [
+        { "sourceRowId": "p1-r4", "amountDate": "2026-12-01", "description": "Opening settle credit", "amountType": "Credit", "amountMinor": 250000, "balanceMinor": 1250000 },
+        { "sourceRowId": "p1-r5", "amountDate": "2026-12-02", "description": "Utility debit", "amountType": "Debit", "amountMinor": 45050, "balanceMinor": 1204950 },
+        { "sourceRowId": "p1-r6", "amountDate": "2026-12-03", "description": "Merchant refund", "amountType": "Credit", "amountMinor": 20000, "balanceMinor": 1224950 }
+      ],
       "reconciled": true,
       "requiresColumnMapping": false,
       "manualCorrectionsExpected": 0,
@@ -178,6 +228,35 @@
       "expectedCreditMinor": "124550",
       "expectedDebitMinor": "4550",
       "expectedNetMinor": "120000",
+      "exactRows": [
+        { "sourceRowId": "p1-r4", "amountDate": "2026-02-14", "description": "Wire deposit", "amountType": "Credit", "amountMinor": 123456, "balanceMinor": 223456 },
+        { "sourceRowId": "p1-r5", "amountDate": "2026-02-15", "description": "Card charge", "amountType": "Debit", "amountMinor": 4550, "balanceMinor": 218906 },
+        { "sourceRowId": "p1-r6", "amountDate": "2026-02-16", "description": "Service rebate", "amountType": "Credit", "amountMinor": 1094, "balanceMinor": 220000 }
+      ],
+      "reconciled": true,
+      "requiresColumnMapping": false,
+      "manualCorrectionsExpected": 0,
+      "falseDuplicatesExpected": 0,
+      "replayExpectedInserts": 0
+    },
+    {
+      "fixture": "statement-signed-cad-same-day.pdf",
+      "bankFormat": "generic-text-statement",
+      "extractionMode": "native",
+      "language": "eng",
+      "rotation": 0,
+      "currency": "CAD",
+      "dateFormat": "MM/DD/YYYY",
+      "amountFormat": "signed-accounting-dollar-same-day-reverse",
+      "expectedRows": 2,
+      "pageToRowCount": { "1": 2 },
+      "expectedCreditMinor": "125000",
+      "expectedDebitMinor": "12550",
+      "expectedNetMinor": "112450",
+      "exactRows": [
+        { "sourceRowId": "p1-r4", "amountDate": "2026-03-04", "description": "Card payment", "amountType": "Debit", "amountMinor": 12550, "balanceMinor": 212450 },
+        { "sourceRowId": "p1-r5", "amountDate": "2026-03-04", "description": "Invoice payment Invoice 47", "amountType": "Credit", "amountMinor": 125000, "balanceMinor": 225000 }
+      ],
       "reconciled": true,
       "requiresColumnMapping": false,
       "manualCorrectionsExpected": 0,
@@ -198,6 +277,10 @@
       "expectedCreditMinor": "123456",
       "expectedDebitMinor": "3456",
       "expectedNetMinor": "120000",
+      "exactRows": [
+        { "sourceRowId": "p1-r4", "amountDate": "2026-02-14", "description": "Invoice payout", "amountType": "Credit", "amountMinor": 123456, "balanceMinor": 223456 },
+        { "sourceRowId": "p1-r5", "amountDate": "2026-02-15", "description": "Transfer fee", "amountType": "Debit", "amountMinor": 3456, "balanceMinor": 220000 }
+      ],
       "reconciled": true,
       "requiresColumnMapping": false,
       "manualCorrectionsExpected": 0,
@@ -327,6 +410,28 @@
       "notes": "Verified in browser OCR Playwright E2E and ScanLayout unit tests; both Fuel purchases preserved, Refund overlap deduplicated."
     },
     {
+      "fixture": "statement-scan-protected.pdf",
+      "bankFormat": "hdfc-text",
+      "extractionMode": "ocr",
+      "protected": true,
+      "language": "eng",
+      "rotation": 0,
+      "currency": "INR",
+      "dateFormat": "DD/MM/YYYY",
+      "amountFormat": "image-only-separate-debit-credit",
+      "expectedRows": 6,
+      "pageToRowCount": { "1": 2, "2": 3, "3": 1 },
+      "expectedCreditMinor": "400000",
+      "expectedDebitMinor": "100000",
+      "expectedNetMinor": "300000",
+      "reconciled": true,
+      "requiresColumnMapping": false,
+      "manualCorrectionsExpected": 0,
+      "falseDuplicatesExpected": 0,
+      "replayExpectedInserts": 0,
+      "notes": "Checked in Chromium through the automatic import flow. The correct password unlocks the PDF for OCR."
+    },
+    {
       "fixture": "statement-scan-rotated.pdf",
       "bankFormat": "hdfc-text",
       "extractionMode": "ocr",
@@ -342,10 +447,10 @@
       "expectedNetMinor": "300000",
       "reconciled": true,
       "requiresColumnMapping": false,
-      "manualCorrectionsExpected": 1,
+      "manualCorrectionsExpected": 0,
       "falseDuplicatesExpected": 0,
       "replayExpectedInserts": 0,
-      "notes": "Requires Rotate and retry (+90 deg to 0) on page 2 in browser OCR."
+      "notes": "Automatic browser OCR rotates page 2 and recovers all six transactions."
     },
     {
       "fixture": "statement-scan-100.pdf",
@@ -366,7 +471,7 @@
       "manualCorrectionsExpected": 0,
       "falseDuplicatesExpected": 0,
       "replayExpectedInserts": 0,
-      "notes": "High-volume scanned statement verified in browser OCR."
+      "notes": "Checked in Chromium through automatic import preview. OCR returned all 100 transactions, with INR 4,000 net."
     }
   ]
 }

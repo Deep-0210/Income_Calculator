@@ -58,6 +58,17 @@ test('uses a debit or credit indicator with a single unsigned amount', () => {
     expect(statement?.reconciled).toBe(true);
 });
 
+test('reads unmarked positive amounts alongside signed debits when balances verify the convention', () => {
+    const page = [
+        ...line(1, 700, ['Date', 'Description', 'Amount', 'Balance']),
+        ...line(1, 675, ['2026-04-15', 'Deposit', '100.00', '1,100.00']),
+        ...line(1, 650, ['2026-04-16', 'Fee', '-10.00', '1,090.00']),
+    ];
+    expect(prepareStatement([page]).statement?.rows.map(row => row.amountType)).toEqual(['Credit', 'Debit']);
+    const wrong = page.map(item => item.text === '1,090.00' ? { ...item, text: '1,110.00' } : item);
+    expect(prepareStatement([wrong]).statement).toBeUndefined();
+});
+
 test('combines wrapped column headings and reads a newer-to-older transaction table', () => {
     const { statement } = prepareStatement([[
         ...line(1, 704, ['Transaction', 'Payment', 'Debit', 'Credit', 'Running']),
@@ -130,4 +141,140 @@ test('keeps contradictory amounts out of automatic selection and blocks known fo
         ...line(1, 700, ['Date', 'Description', 'Debit (USD)', 'Credit (USD)']),
         ...line(1, 680, ['23/02/2026', 'Payment', '20.00']),
     ]])).toThrow('Only INR');
+});
+
+test('auto-maps staggered 3-line wrapped headers and split punctuation in the layout-agnostic parser', () => {
+    const page1 = [
+        { text: 'Txn', page: 1, y: 740, x: 96, width: 22, height: 10 },
+        { text: 'Debit', page: 1, y: 740, x: 361, width: 25, height: 10 },
+        { text: 'Credit', page: 1, y: 740, x: 439, width: 28, height: 10 },
+        { text: 'Date', page: 1, y: 732.5, x: 42, width: 22, height: 10 },
+        { text: 'Particulars', page: 1, y: 732.5, x: 220, width: 48, height: 10 },
+        { text: 'Balance(', page: 1, y: 732.5, x: 509, width: 37, height: 10 },
+        { text: ')', page: 1, y: 732.5, x: 553, width: 4, height: 10 },
+        { text: 'Id', page: 1, y: 725, x: 102, width: 12, height: 10 },
+        { text: 'Amount(', page: 1, y: 725, x: 349, width: 37, height: 10 },
+        { text: ')', page: 1, y: 725, x: 393, width: 4, height: 10 },
+        { text: 'Amount(', page: 1, y: 725, x: 429, width: 37, height: 10 },
+        { text: ')', page: 1, y: 725, x: 473, width: 4, height: 10 },
+        { text: '15-06-2026', page: 1, y: 704, x: 29, width: 46, height: 10 },
+        { text: 'V1001', page: 1, y: 704, x: 99, width: 32, height: 10 },
+        { text: 'Consulting payout', page: 1, y: 704, x: 179, width: 70, height: 10 },
+        { text: '5,000.00(Cr)', page: 1, y: 704, x: 428, width: 52, height: 10 },
+        { text: '15,000.00(Cr)', page: 1, y: 704, x: 507, width: 55, height: 10 },
+        { text: '16-06-2026', page: 1, y: 682, x: 29, width: 46, height: 10 },
+        { text: 'V1002', page: 1, y: 682, x: 99, width: 32, height: 10 },
+        { text: 'Hosting fee', page: 1, y: 682, x: 179, width: 50, height: 10 },
+        { text: '250.00(Dr)', page: 1, y: 682, x: 350, width: 45, height: 10 },
+        { text: '14,750.00(Cr)', page: 1, y: 682, x: 507, width: 55, height: 10 },
+    ];
+    const prepared = prepareStatement([page1], [595], 'INR');
+    expect(prepared.statement).toMatchObject({
+        parserId: 'generic-text-statement',
+        reconciled: true,
+    });
+    expect(prepared.statement?.rows).toEqual([
+        { sourceRowId: 'p1-r4', amountDate: '2026-06-15', reference: 'V1001', description: 'Consulting payout', amount: 5000, amountType: 'Credit' },
+        { sourceRowId: 'p1-r5', amountDate: '2026-06-16', reference: 'V1002', description: 'Hosting fee', amount: 250, amountType: 'Debit' },
+    ]);
+});
+
+test('parses multilingual SEPA column headers and ignores brought-forward phantom rows', () => {
+    const prepared = prepareStatement([[
+        ...line(1, 740, ['Currency: EUR']),
+        ...line(1, 700, ['Buchungstag', 'Verwendungszweck', 'Ausgaben', 'Einnahmen', 'Saldo']),
+        ...line(1, 680, ['14.03.2026', 'Brought Forward', '', '', '1.000,00']),
+        ...line(1, 660, ['15.03.2026', 'Honorar Gutschrift', '', '2.500,00', '3.500,00']),
+        ...line(1, 640, ['16.03.2026', 'Kontofuehrung', '15,50', '', '3.484,50']),
+        ...line(1, 620, ['', 'Carried Forward', '', '', '3.484,50']),
+    ]], [595], 'EUR');
+    expect(prepared.statement).toMatchObject({
+        parserId: 'generic-text-statement',
+        currency: 'EUR',
+        reconciled: true,
+        issues: [],
+    });
+    expect(prepared.statement?.rows).toEqual([
+        { sourceRowId: 'p1-r4', amountDate: '2026-03-15', description: 'Honorar Gutschrift', amount: 2500, amountType: 'Credit' },
+        { sourceRowId: 'p1-r5', amountDate: '2026-03-16', description: 'Kontofuehrung', amount: 15.5, amountType: 'Debit' },
+    ]);
+});
+
+test('reconciles a later page with reordered debit and credit columns', () => {
+    const first = [
+        ...line(1, 700, ['Date', 'Description', 'Debit', 'Credit', 'Balance']),
+        ...line(1, 680, ['2026-04-15', 'Deposit', '', '100.00', '1,100.00']),
+        ...line(1, 655, ['2026-04-16', 'Fee', '10.00', '', '1,090.00']),
+    ];
+    const second = [
+        ...line(2, 700, ['Date', 'Description', 'Credit', 'Debit', 'Balance']),
+        ...line(2, 680, ['2026-04-17', 'Payment', '', '25.00', '1,065.00']),
+    ];
+    const { statement } = prepareStatement([first, second]);
+    expect(statement?.rows.map(({ description, amountType }) => [description, amountType])).toEqual([
+        ['Deposit', 'Credit'], ['Fee', 'Debit'], ['Payment', 'Debit'],
+    ]);
+    expect(statement?.issues).toEqual([]);
+    expect(statement?.reconciled).toBe(true);
+
+    const badBalance = second.map(item => item.text === '1,065.00' ? { ...item, text: '1,075.00' } : item);
+    const failed = prepareStatement([first, badBalance]).statement;
+    expect(failed?.rows).toHaveLength(2);
+    expect(failed?.issues).toContainEqual(expect.objectContaining({ page: 2, pageReview: true }));
+});
+
+test('declines a table without headings when the balances do not verify the inferred roles', () => {
+    const body = [
+        ...line(1, 690, ['2026-04-15', 'Deposit', '', '100.00', '1,100.00']),
+        ...line(1, 670, ['2026-04-16', 'Fee', '10.00', '', '1,090.00']),
+        ...line(1, 650, ['2026-04-17', 'Payment', '25.00', '', '1,065.00']),
+    ];
+    expect(prepareStatement([body]).statement?.reconciled).toBe(true);
+    const corrupt = body.map(item => item.text === '1,065.00' ? { ...item, text: '1,075.00' } : item);
+    expect(prepareStatement([corrupt]).statement).toBeUndefined();
+});
+
+test('picks up shifted semantically equivalent column labels on continuation pages', () => {
+    const { statement } = prepareStatement([
+        [
+            ...line(1, 700, ['Date', 'Description', 'Debit', 'Credit', 'Balance']),
+            ...line(1, 680, ['2026-04-15', 'Deposit', '', '100.00', '1,100.00']),
+        ],
+        [
+            ...line(2, 700, ['Date', 'Memo', 'Paid Out', 'Paid In', 'Running Balance'], 48),
+            ...line(2, 680, ['2026-04-16', 'Fee', '10.00', '', '1,090.00'], 48),
+        ],
+    ]);
+    expect(statement?.rows.map(row => [row.description, row.amountType])).toEqual([['Deposit', 'Credit'], ['Fee', 'Debit']]);
+    expect(statement?.reconciled).toBe(true);
+});
+
+test('uses printed totals even when all adjacent balances agree', () => {
+    const { statement } = prepareStatement([[
+        ...line(1, 720, ['Opening balance: 1,000.00']),
+        ...line(1, 700, ['Date', 'Description', 'Debit', 'Credit', 'Balance']),
+        ...line(1, 680, ['2026-04-15', 'Deposit', '', '100.00', '1,100.00']),
+        ...line(1, 655, ['2026-04-16', 'Fee', '10.00', '', '1,090.00']),
+        ...line(1, 630, ['Total debits: 10.00']),
+        ...line(1, 610, ['Total credits: 150.00']),
+        ...line(1, 590, ['Closing balance: 1,140.00']),
+    ]]);
+    expect(statement?.rows).toHaveLength(2);
+    expect(statement?.reconciled).toBe(false);
+    expect(statement?.issues.map(issue => issue.message)).toEqual([
+        expect.stringMatching(/Total deposits.*50\.00/),
+        expect.stringMatching(/Calculated closing balance.*50\.00/),
+    ]);
+});
+
+test('requires confirmation for a dollar symbol with no explicit currency code', () => {
+    const page = [
+        ...line(1, 700, ['Date', 'Description', 'Signed Amount ($)', 'Balance ($)']),
+        ...line(1, 680, ['2026-04-15', 'Credit', '+$100.00', '$1,100.00']),
+        ...line(1, 655, ['2026-04-16', 'Fee', '-$10.00', '$1,090.00']),
+    ];
+    expect(prepareStatement([page], [595], 'CAD').statement).toMatchObject({ detectedCurrency: null, reconciled: true, currency: 'CAD' });
+    expect(() => prepareStatement([page], [595], 'INR')).toThrow('Only INR');
+    const foreign = page.map(item => item.text === '-$10.00' ? { ...item, text: '-US$10.00' } : item);
+    expect(() => prepareStatement([foreign], [595], 'CAD')).toThrow('uses USD');
 });
