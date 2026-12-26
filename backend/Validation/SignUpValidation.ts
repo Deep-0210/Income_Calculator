@@ -38,6 +38,12 @@ function containsPersonalInfo(password: string, name: string, email: string): bo
     });
 }
 
+const personalPasswordMessage = 'Password must not contain your name or email username';
+
+export function passwordUsesPersonalInfo(password: string, name: string, email: string): string | undefined {
+    if (containsPersonalInfo(password, name, email)) return personalPasswordMessage;
+}
+
 export const validateSignUpUser = (data: unknown) => Joi.object<Registration>({
     name,
     email,
@@ -45,7 +51,16 @@ export const validateSignUpUser = (data: unknown) => Joi.object<Registration>({
 }).required().custom((value: Registration, helpers) => {
     if (containsPersonalInfo(value.password, value.name, value.email)) return helpers.error('password.personal');
     return value;
-}).messages({ 'password.personal': 'Password must not contain your name or email username' }).validate(data);
+}).messages({ 'password.personal': personalPasswordMessage }).validate(data);
+
+export const validatePasswordResetRequest = (data: unknown) => Joi.object<{ email: string }>({ email }).required().validate(data);
+
+export const validatePasswordReset = (data: unknown) => Joi.object<Credentials & { resetToken: string; otp: string }>({
+    email,
+    resetToken: Joi.string().hex().length(64).required(),
+    otp: Joi.string().pattern(/^\d{6}$/).required().messages({ 'string.pattern.base': 'Enter the six-digit reset code' }),
+    password: newPassword,
+}).required().validate(data);
 
 export const validateLogin = (data: unknown) => Joi.object<Credentials>({ email, password: Joi.string().max(1024).required() }).required().validate(data);
 export const validateProfile = (data: unknown) => Joi.object<{ name: string }>({ name }).required().validate(data);

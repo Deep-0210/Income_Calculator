@@ -21,7 +21,7 @@ interface TransactionQuery {
     search?: string;
 }
 
-const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value: string, helpers) => {
+export const transactionDate = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value: string, helpers) => {
     const parsed = new Date(`${value}T00:00:00.000Z`);
     if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value || Number(value.slice(0, 4)) < 1900) {
         return helpers.error('date.invalid');
@@ -29,9 +29,9 @@ const date = Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).custom((value: string, 
     return value;
 }).messages({ 'date.invalid': 'Enter a valid calendar date' });
 
-const objectId = Joi.string().hex().length(24);
+export const objectId = Joi.string().hex().length(24);
 
-const amountFields = {
+export const amountFields = {
     amount: Joi.number().positive().max(1_000_000_000).custom((value: number, helpers) => {
         if (Math.round(value * 100) / 100 !== value) return helpers.error('amount.precision');
         return value;
@@ -39,7 +39,7 @@ const amountFields = {
     amountType: Joi.string().valid('Debit', 'Credit').required(),
     bankId: objectId.allow(null),
     description: Joi.string().trim().max(500).allow('').default(''),
-    amountDate: date.required(),
+    amountDate: transactionDate.required(),
 };
 
 export const validateAmount = (data: unknown) => Joi.object<AmountInput>(amountFields).required().validate(data);
@@ -50,8 +50,8 @@ export const validatePagination = (data: unknown) => Joi.object<TransactionQuery
     limit: Joi.number().integer().min(1).max(100).required(),
     month: Joi.number().integer().min(1).max(12),
     year: Joi.number().integer().min(1900).max(9999),
-    from: date,
-    to: date,
+    from: transactionDate,
+    to: transactionDate,
     period: Joi.string().valid('all'),
     bankId: Joi.alternatives().try(objectId, Joi.string().valid('none')),
     amountType: Joi.string().valid('Debit', 'Credit'),

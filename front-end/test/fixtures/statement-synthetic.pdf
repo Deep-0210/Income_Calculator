@@ -1,0 +1,93 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [4 0 R 6 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 1381 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 750 Tm (HDFC synthetic statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 728 Tm (Account ending 1234) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 710 Tm (Statement period: 01/12/2026 - 05/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 692 Tm (Currency: INR) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 674 Tm (Opening balance: 10,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 646 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 646 Tm (Narration) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 646 Tm (Reference) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 646 Tm (Withdrawal) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 646 Tm (Deposit) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 646 Tm (Running balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 624 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 624 Tm (Customer payment) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 624 Tm (SYN-001) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 624 Tm (2,500.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 624 Tm (12,500.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 606 Tm (Invoice 1042) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 588 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 588 Tm (Fuel purchase) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 588 Tm (450.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 588 Tm (12,049.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 570 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 570 Tm (Fuel purchase) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 570 Tm (450.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 570 Tm (11,599.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 34 Tm (Page 1 of 2) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 1351 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 750 Tm (HDFC synthetic statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 646 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 646 Tm (Narration) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 646 Tm (Reference) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 646 Tm (Withdrawal) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 646 Tm (Deposit) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 646 Tm (Running balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 624 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 624 Tm (Consulting fee) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 624 Tm (SYN-004) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 624 Tm (1,200.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 624 Tm (12,799.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 606 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 606 Tm (Bank charges) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 606 Tm (SYN-005) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 606 Tm (99.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 606 Tm (12,700.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 588 Tm (05/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 588 Tm (Refund) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 588 Tm (SYN-006) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 588 Tm (300.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 588 Tm (13,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 558 Tm (Total deposits: 4,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 540 Tm (Total withdrawals: 1,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 522 Tm (Closing balance: 13,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 34 Tm (Page 2 of 2) Tj ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000344 00000 n 
+0000001776 00000 n 
+0000001902 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+3304
+%%EOF

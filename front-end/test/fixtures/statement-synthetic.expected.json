@@ -1,0 +1,48 @@
+[
+  {
+    "sourceRowId": "p1-r1",
+    "amountDate": "2026-12-01",
+    "description": "Customer payment Invoice 1042",
+    "reference": "SYN-001",
+    "amountType": "Credit",
+    "amount": 2500
+  },
+  {
+    "sourceRowId": "p1-r2",
+    "amountDate": "2026-12-02",
+    "description": "Fuel purchase",
+    "amountType": "Debit",
+    "amount": 450.5
+  },
+  {
+    "sourceRowId": "p1-r3",
+    "amountDate": "2026-12-02",
+    "description": "Fuel purchase",
+    "amountType": "Debit",
+    "amount": 450.5
+  },
+  {
+    "sourceRowId": "p2-r1",
+    "amountDate": "2026-12-03",
+    "description": "Consulting fee",
+    "reference": "SYN-004",
+    "amountType": "Credit",
+    "amount": 1200
+  },
+  {
+    "sourceRowId": "p2-r2",
+    "amountDate": "2026-12-04",
+    "description": "Bank charges",
+    "reference": "SYN-005",
+    "amountType": "Debit",
+    "amount": 99
+  },
+  {
+    "sourceRowId": "p2-r3",
+    "amountDate": "2026-12-05",
+    "description": "Refund",
+    "reference": "SYN-006",
+    "amountType": "Credit",
+    "amount": 300
+  }
+]

@@ -13,7 +13,7 @@ process.env.Mail_Email = 'sender@gmail.com';
 process.env.Mail_Secret = 'abcd efgh ijkl mnop';
 process.env.Mail_Subject = 'Verify your registration';
 
-const { canSendOtp, sendOtp, sendEmailChangeCode } = require('../dist/Security/otp');
+const { canSendOtp, sendOtp, sendEmailChangeCode, sendPasswordResetCode, sendPasswordResetNotice } = require('../dist/Security/otp');
 
 test('sends registration codes through Gmail using the configured account and subject', async t => {
     const send = t.mock.fn(async () => {});
@@ -59,4 +59,21 @@ test('sends distinct email-change verification templates to each address', async
     assert.match(proposed.html, />654321</);
     assert.match(current.text, /only if you initiated the change/);
     assert.match(proposed.text, /confirm that you own the new email address/);
+});
+
+test('sends a branded reset code and a separate password-change notice', async t => {
+    const send = t.mock.fn(async () => {});
+    t.mock.method(nodemailer, 'createTransport', () => ({ sendMail: send }));
+    const recipient = 'recovery@example.com';
+    await sendPasswordResetCode(recipient, '012345');
+    await sendPasswordResetNotice(recipient);
+    const [code, notice] = send.mock.calls.map(call => call.arguments[0]);
+    assert.equal(code.to, recipient);
+    assert.equal(code.subject, 'Income Calculator | Reset your password');
+    assert.match(code.text, /012345/);
+    assert.match(code.html, /Expires in 10 minutes/);
+    assert.equal(notice.to, recipient);
+    assert.equal(notice.subject, 'Income Calculator | Your password was changed');
+    assert.match(notice.text, /existing sessions were signed out/);
+    assert.doesNotMatch(notice.text, /012345/);
 });

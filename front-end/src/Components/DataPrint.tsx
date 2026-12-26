@@ -1,12 +1,14 @@
 import { FormEvent, ReactNode, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
-import { LuArrowDownLeft, LuArrowUpRight, LuChevronLeft, LuChevronRight, LuCircleAlert, LuLoaderCircle, LuPencil, LuReceiptText, LuTrash2, LuWallet } from 'react-icons/lu';
+import { Link, useSearchParams } from 'react-router-dom';
+import { LuArrowDownLeft, LuArrowUpRight, LuChevronLeft, LuChevronRight, LuCircleAlert, LuFileUp, LuLoaderCircle, LuPencil, LuReceiptText, LuTrash2, LuWallet } from 'react-icons/lu';
 import { apiRequest, errorMessage } from '../Service/Service';
 import { AmountEntry, AmountResponse, Bank, MessageResponse } from './Types/Type';
 
 interface DataPrintProps {
     profileName: string;
     banks: Bank[];
+    banksLoading: boolean;
     refresh: number;
     onEdit: (entry: AmountEntry) => void;
     onDelete: (id: string) => void;
@@ -42,8 +44,25 @@ function defaultFilters(): Filters {
     return { mode: 'month', month, year, from: `${prefix}-01`, to: `${prefix}-${String(now.getDate()).padStart(2, '0')}`, bankId: '', amountType: '', search: '' };
 }
 
-function FilterPanel({ banks, onApply }: { banks: Bank[]; onApply: (filters: Filters) => void }) {
-    const [draft, setDraft] = useState<Filters>(defaultFilters);
+function initialFilters(search: URLSearchParams): Filters {
+    const defaults = defaultFilters();
+    const bankId = search.get('bankId') ?? '';
+    const from = search.get('from') ?? '';
+    const to = search.get('to') ?? '';
+    const calendarDate = (value: string) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < '1900-01-01') return false;
+        const date = new Date(`${value}T00:00:00Z`);
+        return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+    };
+    return {
+        ...defaults,
+        bankId: /^[a-f0-9]{24}$/i.test(bankId) ? bankId.toLowerCase() : '',
+        ...(calendarDate(from) && calendarDate(to) && from <= to && { from, to, mode: 'range' }),
+    };
+}
+
+function FilterPanel({ banks, initial, onApply }: { banks: Bank[]; initial: Filters; onApply: (filters: Filters) => void }) {
+    const [draft, setDraft] = useState<Filters>(initial);
     const [error, setError] = useState('');
 
     function apply(event: FormEvent<HTMLFormElement>) {
@@ -179,8 +198,10 @@ function DeleteConfirmation({ entry, onCancel, onConfirm, disabled }: { entry: A
     );
 }
 
-export default function DataPrint({ profileName, banks, refresh, onEdit, onDelete, disabled, children }: DataPrintProps) {
-    const [filters, setFilters] = useState<Filters>(defaultFilters);
+export default function DataPrint({ profileName, banks, banksLoading, refresh, onEdit, onDelete, disabled, children }: DataPrintProps) {
+    const [search] = useSearchParams();
+    const [initial] = useState(() => initialFilters(search));
+    const [filters, setFilters] = useState(initial);
     const [page, setPage] = useState(1);
     const [rowsPerPage, setRowsPerPage] = useState(10);
     const [reload, setReload] = useState(0);
@@ -189,8 +210,11 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
     const [failure, setFailure] = useState('');
     const [deleting, setDeleting] = useState<string | null>(null);
     const [pendingDelete, setPendingDelete] = useState<AmountEntry | null>(null);
+    const selectedBank = banks.some(bank => bank._id === filters.bankId) ? filters.bankId : '';
+    const checkingBank = Boolean(filters.bankId && banksLoading);
 
     useEffect(() => {
+        if (checkingBank) return;
         const controller = new AbortController();
         setLoading(true);
         setFailure('');
@@ -203,7 +227,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
             query.set('from', filters.from);
             query.set('to', filters.to);
         } else query.set('period', 'all');
-        if (filters.bankId) query.set('bankId', filters.bankId);
+        if (selectedBank) query.set('bankId', selectedBank);
         if (filters.amountType) query.set('amountType', filters.amountType);
         if (filters.search) query.set('search', filters.search);
         apiRequest<AmountResponse>(`transactions?${query.toString()}`, { signal: controller.signal })
@@ -216,7 +240,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
             .catch(error => { if (!controller.signal.aborted) setFailure(errorMessage(error)); })
             .finally(() => { if (!controller.signal.aborted) setLoading(false); });
         return () => controller.abort();
-    }, [page, rowsPerPage, filters, refresh, reload]);
+    }, [page, rowsPerPage, filters, selectedBank, checkingBank, refresh, reload]);
 
     async function deleteEntry(id: string) {
         setDeleting(id);
@@ -239,7 +263,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
     const balance = Math.round((credit - debit) * 100) / 100;
     const totalBalance = Math.round((totalCredit - totalDebit) * 100) / 100;
     const busy = disabled || deleting !== null || loading;
-    const hasExtraFilters = Boolean(filters.bankId || filters.amountType || filters.search);
+    const hasExtraFilters = Boolean(selectedBank || filters.amountType || filters.search);
     const periodLabel = filters.mode === 'month' ? `${months[filters.month - 1].label} ${filters.year}`
         : filters.mode === 'range' ? `${formatDate(filters.from)} – ${formatDate(filters.to)}` : 'All dates';
     const activeBank = banks.find(bank => bank._id === filters.bankId)?.name;
@@ -255,7 +279,7 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
                         <p className="dashboard-greeting">{profileName ? `Welcome, ${profileName}` : 'Welcome back'}</p>
                     </div>
                 </div>
-                <FilterPanel banks={banks} onApply={next => { setFilters(next); setPage(1); }} />
+                <FilterPanel banks={banks} initial={initial} onApply={next => { setFilters(next); setPage(1); }} />
                 <div className="dashboard-metrics" role="group" aria-label="Financial summary" aria-busy={loading}>
                     <SummaryCard kind="balance" label={`${periodTitle} balance`} totalLabel={filters.mode === 'all' ? undefined : hasExtraFilters ? 'All-time (filtered)' : 'All-time balance'} value={data ? balance : undefined} total={data ? totalBalance : undefined} />
                     <SummaryCard kind="income" label={`${periodTitle} income`} totalLabel={filters.mode === 'all' ? undefined : hasExtraFilters ? 'All-time (filtered)' : 'All-time income'} value={data ? credit : undefined} total={data ? totalCredit : undefined} />
@@ -270,8 +294,9 @@ export default function DataPrint({ profileName, banks, refresh, onEdit, onDelet
                             <h2 id="transactions-heading">Transactions</h2>
                             <p>{activeDetails}</p>
                         </div>
-                        {data?.totalCount !== undefined && <span className="dashboard-transaction-count">{data.totalCount} {data.totalCount === 1 ? 'transaction' : 'transactions'}</span>}
+                        <Link className="dashboard-secondary" to="/dashboard/import"><LuFileUp aria-hidden="true" /> Import statement</Link>
                     </div>
+                    {data?.totalCount !== undefined && <p className="dashboard-transaction-count">{data.totalCount} {data.totalCount === 1 ? 'transaction' : 'transactions'}</p>}
                     {loading && <div className="dashboard-table-state" role="status"><LuLoaderCircle className="dashboard-spinner" aria-hidden="true" /><p>Loading records...</p></div>}
                     {failure && <div className="dashboard-table-state dashboard-table-error" role="alert"><LuCircleAlert aria-hidden="true" /><p>{failure}</p><button type="button" className="dashboard-secondary" onClick={() => setReload(value => value + 1)}>Retry</button></div>}
                     {data && data.UserAllDAta.length === 0 && <div className="dashboard-table-state"><span className="dashboard-empty-icon"><LuReceiptText aria-hidden="true" /></span><p className="dashboard-empty-title">{filters.mode === 'month' && !hasExtraFilters ? 'No records for this month.' : 'No transactions match these filters.'}</p><p>Add a transaction or adjust your filters.</p></div>}

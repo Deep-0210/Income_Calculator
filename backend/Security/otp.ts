@@ -1,7 +1,7 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { config } from '../Config/config';
-import { emailChangeOtpEmail, registrationOtpEmail } from '../Email/registrationOtp';
+import { emailChangeOtpEmail, passwordResetOtpEmail, registrationOtpEmail } from '../Email/registrationOtp';
 
 export const OTP_LIFETIME_MS = 10 * 60 * 1000;
 export const OTP_RESEND_MS = 60 * 1000;
@@ -84,5 +84,23 @@ export async function sendEmailChangeCode(email: string, otp: string, destinatio
         to: email,
         subject: destination === 'current' ? 'Income Calculator | Confirm your email change' : 'Income Calculator | Verify your new email',
         ...message,
+    });
+}
+
+export async function sendPasswordResetCode(email: string, otp: string): Promise<void> {
+    await createOtpTransport().sendMail({
+        from: config.emailFrom,
+        to: email,
+        subject: 'Income Calculator | Reset your password',
+        ...passwordResetOtpEmail(otp, OTP_LIFETIME_MS / 60_000),
+    });
+}
+
+export async function sendPasswordResetNotice(email: string): Promise<void> {
+    await createOtpTransport().sendMail({
+        from: config.emailFrom,
+        to: email,
+        subject: 'Income Calculator | Your password was changed',
+        text: 'Your Income Calculator password was changed and your existing sessions were signed out. If you did not make this change, secure your email account and use Forgot password to reset your password again.',
     });
 }

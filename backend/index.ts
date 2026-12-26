@@ -12,13 +12,19 @@ import { sessionModel } from './Models/Session';
 import { rateLimitModel } from './Models/RateLimit';
 import { bankModel } from './Models/Bank';
 import { emailChangeModel } from './Models/EmailChange';
+import { statementImportModel } from './Models/StatementImport';
+import { statementImportLockModel } from './Models/StatementImportLock';
+
+const importPath = /^\/api\/v1\/transactions\/imports(?:\/|$)/i;
+const largeImportPath = /^\/api\/v1\/transactions\/imports(?:\/preview)?\/?$/i;
 
 let databaseConnection: Promise<void> | undefined;
 async function connectDatabase(): Promise<void> {
     if (!databaseConnection) {
         databaseConnection = mongoose.connect(config.mongoUrl, { dbName: 'incomeManagement', serverSelectionTimeoutMS: 10_000 })
             .then(async () => {
-                await Promise.all([userRegisterModel.init(), userOtpModel.init(), userAmountModel.init(), sessionModel.init(), rateLimitModel.init(), bankModel.init(), emailChangeModel.init()]);
+                await Promise.all([userRegisterModel.init(), userOtpModel.init(), userAmountModel.init(), sessionModel.init(),
+                    rateLimitModel.init(), bankModel.init(), emailChangeModel.init(), statementImportModel.init(), statementImportLockModel.init()]);
                 console.log('Database connected.');
             })
             .catch(error => {
@@ -42,20 +48,24 @@ export function createApp(ensureDatabase: () => Promise<void> = connectDatabase)
         allowedHeaders: ['Content-Type'],
     }));
     app.use((req, res, next) => {
+        const onImport = importPath.test(req.path);
+        res.locals.statementImportRequest = onImport;
         res.setHeader('Cache-Control', 'no-store');
         const origin = req.get('Origin');
         const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
         if ((origin && !config.frontendOrigins.includes(origin)) || (!safeMethod && (!origin || !config.frontendOrigins.includes(origin)))) {
-            res.status(403).json({ Message: 'Request origin is not allowed.' });
+            res.status(403).json({ Message: 'Request origin is not allowed.', ...(onImport && { code: 'IMPORT_ORIGIN_REQUIRED' }) });
             return;
         }
         if (!safeMethod && req.method !== 'DELETE' && !req.is('application/json')) {
-            res.status(415).json({ Message: 'Content-Type must be application/json.' });
+            res.status(415).json({ Message: 'Content-Type must be application/json.', ...(onImport && { code: 'IMPORT_CONTENT_TYPE' }) });
             return;
         }
         next();
     });
-    app.use(express.json({ limit: '16kb' }));
+    const defaultJson = express.json({ limit: '16kb' });
+    const importJson = express.json({ limit: '3mb' });
+    app.use((req, res, next) => (req.method === 'POST' && largeImportPath.test(req.path) ? importJson : defaultJson)(req, res, next));
     app.use(cookieParser());
     app.get('/health', async (_req, res) => {
         await ensureDatabase();
@@ -66,20 +76,25 @@ export function createApp(ensureDatabase: () => Promise<void> = connectDatabase)
         next();
     }, route);
     app.use((_req, res) => { res.status(404).json({ Message: 'Route not found.' }); });
-    const handleError: ErrorRequestHandler = (error, _req, res, next) => {
+    const handleError: ErrorRequestHandler = (error, req, res, next) => {
         if (res.headersSent) {
             next(error);
             return;
         }
+        const onImport = importPath.test(req.path);
         if (error?.type === 'entity.parse.failed') {
-            res.status(400).json({ Message: 'Invalid JSON body.' });
+            res.status(400).json({ Message: 'Invalid JSON body.', ...(onImport && { code: 'IMPORT_INVALID_JSON' }) });
             return;
         }
         if (error?.type === 'entity.too.large') {
-            res.status(413).json({ Message: 'Request body is too large.' });
+            res.status(413).json({ Message: 'Request body is too large.', ...(onImport && { code: 'IMPORT_BODY_LIMIT' }) });
             return;
         }
         console.error('Request failed:', error instanceof Error ? error.name : 'UnknownError');
+        if (onImport) {
+            res.status(503).json({ Message: 'The import service is temporarily unavailable. Check import history or try again.', code: 'IMPORT_UNAVAILABLE' });
+            return;
+        }
         res.status(500).json({ Message: 'Something went wrong.' });
     };
     app.use(handleError);

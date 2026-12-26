@@ -2,26 +2,9 @@ import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { userAmountModel } from '../Models/Amount';
 import { bankModel } from '../Models/Bank';
-import { AmountInput, validateAmount, validateAmountId, validatePagination } from '../Validation/ValidateAddAmount';
+import { validateAmount, validateAmountId, validatePagination } from '../Validation/ValidateAddAmount';
 import { linkLegacyBanks } from './Bank';
-
-function amountFields(value: AmountInput) {
-    return {
-        amount: value.amount,
-        amountType: value.amountType,
-        description: value.description,
-        date: value.amountDate,
-        amountDateMonth: Number(value.amountDate.slice(5, 7)),
-        amountDateYear: Number(value.amountDate.slice(0, 4)),
-    };
-}
-
-async function resolveBank(bankId: AmountInput['bankId'], user: Types.ObjectId) {
-    if (bankId === undefined) return {};
-    if (bankId === null) return { bankId: null, bankName: '' };
-    const bank = await bankModel.findOne({ _id: bankId, user }).select('name').lean();
-    return bank ? { bankId: bank._id, bankName: bank.name } : null;
-}
+import { amountFields, resolveBank } from '../Service/TransactionFields';
 
 export async function createTransaction(req: Request, res: Response): Promise<void> {
     const { error, value } = validateAmount(req.body);

@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const { setTimeout: delay } = require('node:timers/promises');
 const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
 
@@ -24,6 +25,9 @@ let userAmountModel;
 let emailChangeModel;
 let rateLimitModel;
 const emailChangeCodes = new Map();
+const resetCodes = new Map();
+const resetNotices = new Set();
+let holdResetDelivery;
 
 async function freePort() {
     const socket = net.createServer();
@@ -69,6 +73,11 @@ before(async () => {
         otp = code;
     };
     otpUtil.sendEmailChangeCode = async (email, code, destination) => { emailChangeCodes.set(destination, { email, code }); };
+    otpUtil.sendPasswordResetCode = async (email, code) => {
+        if (holdResetDelivery) await holdResetDelivery;
+        resetCodes.set(email, code);
+    };
+    otpUtil.sendPasswordResetNotice = async email => { resetNotices.add(email); };
     ({ userRegisterModel } = require('../dist/Models/UserRegister'));
     ({ userOtpModel } = require('../dist/Models/UserRegisterOtp'));
     ({ userAmountModel } = require('../dist/Models/Amount'));
@@ -110,6 +119,22 @@ function cookieOf(response) {
     const header = response.headers.get('set-cookie');
     assert.ok(header);
     return header.split(';')[0];
+}
+
+async function waitFor(predicate) {
+    const deadline = Date.now() + 3000;
+    while (!predicate()) {
+        assert.ok(Date.now() < deadline, 'Timed out waiting for password reset email');
+        await delay(20);
+    }
+}
+
+async function requestReset(email) {
+    const response = await api('auth/password-resets', 'POST', { email });
+    assert.equal(response.status, 202);
+    const body = await response.json();
+    assert.match(body.resetToken, /^[a-f0-9]{64}$/);
+    return body;
 }
 
 test('registration, login, user-isolated CRUD, totals, pagination and logout with real MongoDB', async () => {
@@ -250,6 +275,8 @@ test('changes the login email only after password reauthentication and both sess
     await userRegisterModel.create({ name: 'Other User', email: otherAddress, password: await bcrypt.hash(password, 12) });
     const originalSession = cookieOf(await api('auth/session', 'POST', { email: currentEmail, password }));
     const otherSession = cookieOf(await api('auth/session', 'POST', { email: currentEmail, password }));
+    const pendingReset = await requestReset(currentEmail);
+    await waitFor(() => resetCodes.has(currentEmail));
     const bank = await (await api('banks', 'POST', { name: 'Example Bank' }, originalSession)).json();
     assert.equal((await api('transactions', 'POST', { amount: 10, amountType: 'Credit', amountDate: '2026-01-15', bankId: bank._id }, originalSession)).status, 201);
     const request = { name: 'Updated User', email: newEmail, confirmEmail: newEmail, password };
@@ -298,6 +325,11 @@ test('changes the login email only after password reauthentication and both sess
     assert.equal((await api('users/me/email-change/verify', 'POST', verification, newSession)).status, 400);
     assert.equal((await (await api('banks', 'GET', undefined, newSession)).json())[0]._id, bank._id);
     assert.equal((await (await api('transactions?page=1&limit=10&period=all', 'GET', undefined, newSession)).json()).totalCount, 1);
+    assert.equal((await api('auth/password-resets/confirm', 'POST', {
+        email: newEmail, resetToken: pendingReset.resetToken, otp: resetCodes.get(currentEmail), password: 'J4!ta8Wq',
+    })).status, 400);
+    await requestReset(newEmail.toUpperCase());
+    await waitFor(() => resetCodes.has(newEmail));
 });
 
 test('expires email-change challenges, limits attempts and rejects an address taken during verification', async () => {
@@ -329,4 +361,241 @@ test('expires email-change challenges, limits attempts and rejects an address ta
     assert.equal((await api('users/me/email-change/verify', 'POST', third, cookie)).status, 409);
     assert.equal((await userRegisterModel.findById(user._id)).email, email);
     assert.equal((await api('auth/session', 'GET', undefined, cookie)).status, 200);
+});
+
+test('password recovery delivers an expiring code and atomically replaces credentials and sessions', async () => {
+    const email = 'recovery@example.com';
+    const oldPassword = 'Legacy-password-19';
+    const password = 'J4!ta8Wq';
+    const { insertedId } = await userRegisterModel.collection.insertOne({
+        name: 'Jordan Case', email, password: await bcrypt.hash(oldPassword, 10),
+    });
+    const firstCookie = cookieOf(await api('auth/session', 'POST', { email, password: oldPassword }));
+    const secondCookie = cookieOf(await api('auth/session', 'POST', { email, password: oldPassword }));
+    const unknown = await requestReset('unknown-account@example.com');
+
+    let releaseDelivery;
+    holdResetDelivery = new Promise(resolve => { releaseDelivery = resolve; });
+    let first;
+    try {
+        first = await Promise.race([
+            requestReset(email.toUpperCase()),
+            delay(3000, null, { ref: false }),
+        ]);
+        assert.ok(first, 'A reset request must respond before SMTP completes');
+        assert.equal(first.Message, unknown.Message);
+        assert.equal(resetCodes.has(email), false);
+    } finally {
+        releaseDelivery();
+        holdResetDelivery = undefined;
+    }
+    await waitFor(() => resetCodes.has(email));
+    const code = resetCodes.get(email);
+    const getReset = async () => (await userRegisterModel.findById(insertedId).select('+passwordReset').lean()).passwordReset;
+    const saved = await getReset();
+    assert.match(saved.otpHash, /^[a-f0-9]{64}$/);
+    assert.notEqual(saved.tokenHash, first.resetToken);
+    assert.equal(saved.expiresAt - saved.requestedAt, 600_000);
+    assert.equal((await api('auth/password-resets', 'POST', { email })).status, 429);
+    const confirm = (resetToken, otp, overrides = {}) => api('auth/password-resets/confirm', 'POST', { email, resetToken, otp, password, ...overrides });
+    const wrongCode = String((Number(code) + 1) % 1_000_000).padStart(6, '0');
+    assert.equal((await confirm(unknown.resetToken, code)).status, 400);
+    assert.equal((await getReset()).attempts, 0);
+    for (let attempt = 1; attempt <= 5; attempt++) {
+        assert.equal((await confirm(first.resetToken, wrongCode)).status, 400);
+        assert.equal((await getReset()).attempts, attempt);
+    }
+    assert.equal((await confirm(first.resetToken, code)).status, 400);
+    assert.equal((await api('auth/session', 'GET', undefined, firstCookie)).status, 200);
+
+    async function resend() {
+        const cooldownId = crypto.createHmac('sha256', process.env.JWT_ENCRYPT).update(`cooldown:password-reset:${email}`).digest('hex');
+        await rateLimitModel.updateOne({ _id: cooldownId }, { $set: { expiresAt: new Date(0) } });
+        resetCodes.delete(email);
+        const next = await requestReset(email);
+        await waitFor(() => resetCodes.has(email));
+        return { ...next, code: resetCodes.get(email) };
+    }
+
+    const second = await resend();
+    assert.notEqual(second.code, code);
+    assert.equal((await confirm(first.resetToken, code)).status, 400);
+    assert.equal((await confirm(second.resetToken, code)).status, 400);
+    await userRegisterModel.updateOne({ _id: insertedId }, { $set: { 'passwordReset.expiresAt': new Date(0) } });
+    assert.equal((await confirm(second.resetToken, second.code)).status, 400);
+    const third = await resend();
+    const policyFailure = await confirm(third.resetToken, third.code, { password: 'JordanA1!' });
+    assert.equal(policyFailure.status, 400);
+    assert.match((await policyFailure.json()).Message, /must not contain your name/);
+    assert.equal((await confirm(third.resetToken, third.code, { password: 'weak' })).status, 400);
+
+    const confirmations = await Promise.all([confirm(third.resetToken, third.code), confirm(third.resetToken, third.code)]);
+    assert.deepEqual(confirmations.map(response => response.status).sort(), [200, 400]);
+    assert.equal(await getReset(), undefined);
+    await waitFor(() => resetNotices.has(email));
+    assert.equal((await confirm(third.resetToken, third.code)).status, 400);
+    assert.equal((await api('auth/session', 'GET', undefined, firstCookie)).status, 401);
+    assert.equal((await api('auth/session', 'GET', undefined, secondCookie)).status, 401);
+    assert.equal((await api('auth/session', 'POST', { email, password: oldPassword })).status, 401);
+    assert.equal((await api('auth/session', 'POST', { email, password })).status, 200);
+});
+
+test('statement import keeps the golden selection, protects ownership and detects exact and possible duplicates', async () => {
+    const login = email => api('auth/session', 'POST', { email, password: 'S5!oX1qs' });
+    for (const email of ['fixture-owner@example.com', 'fixture-other@example.com']) {
+        await userRegisterModel.create({ email, password: await bcrypt.hash('S5!oX1qs', 10) });
+    }
+    const owner = cookieOf(await login('fixture-owner@example.com'));
+    const outsider = cookieOf(await login('fixture-other@example.com'));
+    const owned = await (await api('banks', 'POST', { name: 'HDFC - account 1234' }, owner)).json();
+    const foreign = await (await api('banks', 'POST', { name: 'Other bank' }, outsider)).json();
+    const manual = { amountDate: '2026-12-04', description: 'Bank charges', amountType: 'Debit', amount: 99 };
+    assert.equal((await api('transactions', 'POST', { ...manual, bankId: owned._id }, owner)).status, 201);
+    const rows = [
+        { sourceRowId: 'p1-r1', amountDate: '2026-12-01', description: 'Customer payment Invoice 1042', reference: 'SYN-001', amountType: 'Credit', amount: 2500 },
+        { sourceRowId: 'p1-r2', amountDate: '2026-12-02', description: 'Fuel purchase', amountType: 'Debit', amount: 450.5 },
+        { sourceRowId: 'p1-r3', amountDate: '2026-12-02', description: 'Fuel purchase', amountType: 'Debit', amount: 450.5 },
+        { sourceRowId: 'p2-r1', amountDate: '2026-12-03', description: 'Consulting fee', reference: 'SYN-004', amountType: 'Credit', amount: 1200 },
+        { sourceRowId: 'p2-r2', reference: 'SYN-005', ...manual },
+        { sourceRowId: 'p2-r3', amountDate: '2026-12-05', description: 'Refund', reference: 'SYN-006', amountType: 'Credit', amount: 300 },
+    ];
+    const envelope = { bankId: owned._id, statementHash: 'a'.repeat(64), parserId: 'hdfc-text', parserVersion: '1', currency: 'INR', statementFrom: '2026-12-01', statementTo: '2026-12-05' };
+    const endpoint = 'transactions/imports';
+    const preview = (data = { ...envelope, rows }, cookie = owner) => api(`${endpoint}/preview`, 'POST', data, cookie);
+    const confirm = (data, cookie = owner) => api(endpoint, 'POST', data, cookie);
+    assert.equal((await preview({ ...envelope, rows }, '')).status, 401);
+    assert.equal((await preview({ ...envelope, bankId: foreign._id, rows })).status, 404);
+    assert.equal((await preview({ ...envelope, rows, password: 'sample' })).status, 400);
+    const invalid = await (await preview({ ...envelope, rows: [
+        { ...rows[0], amount: '12' }, { ...rows[1], amount: 0 }, { ...rows[2], amount: 12.345 },
+        { ...rows[3], amountDate: '2026-02-31' }, { ...rows[4], description: 'x\u0000bad' },
+    ] })).json();
+    assert.equal(invalid.summary.invalid, 5);
+    const excessive = Array.from({ length: 1001 }, (_item, index) => ({ ...rows[0], sourceRowId: `p1-r${index + 1}` }));
+    assert.equal((await preview({ ...envelope, rows: excessive })).status, 413);
+    assert.equal((await preview({ ...envelope, rows, large: 'x'.repeat(3 * 1024 * 1024) })).status, 413);
+    assert.equal((await api('transactions', 'POST', { ...manual, description: 'x'.repeat(17 * 1024) }, owner)).status, 413);
+    const previewResponse = await preview();
+    assert.equal(previewResponse.status, 200);
+    assert.equal((await preview({ ...envelope, parserId: 'generic-text-statement', rows })).status, 200);
+    const proposed = await previewResponse.json();
+    assert.deepEqual(proposed.summary, { submitted: 6, ready: 5, possibleDuplicates: 1, alreadyImported: 0, invalid: 0, income: 4000, expenses: 1000, net: 3000 });
+    const match = proposed.rows.find(row => row.status === 'possible_duplicate');
+    assert.equal(match.matchCount, 1);
+    const stale = await confirm({ ...envelope, requestId: crypto.randomUUID(), rows: [rows[4]] });
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, 'IMPORT_PREVIEW_STALE');
+    assert.equal(await userAmountModel.countDocuments({ bankId: owned._id }), 1);
+    const request = { ...envelope, requestId: crypto.randomUUID(), rows: rows.slice(0, 4) };
+    const response = await confirm(request);
+    assert.equal(response.status, 201);
+    const result = await response.json();
+    assert.deepEqual(result.summary, { submitted: 4, inserted: 4, alreadyImported: 0, pending: 0, failed: 0, needsReview: 0, incomeAdded: 3700, expensesAdded: 901, netAdded: 2799, from: '2026-12-01', to: '2026-12-03' });
+    assert.equal((await confirm({ ...request, rows: [...request.rows].reverse() })).status, 200);
+    const conflict = await confirm({ ...request, rows: [{ ...rows[0], amount: 1 }] });
+    assert.equal(conflict.status, 409);
+    assert.equal((await conflict.json()).code, 'IMPORT_REQUEST_CONFLICT');
+    const dashboard = await (await api(`transactions?page=1&limit=10&bankId=${owned._id}&from=2026-12-01&to=2026-12-05`, 'GET', undefined, owner)).json();
+    assert.equal(dashboard.totalCount, 5);
+    assert.equal(dashboard.CreditData[0].totalCreditAmount, 3700);
+    assert.equal(dashboard.DebitData[0].totalDebitAmount, 1000);
+    const remaining = await (await preview()).json();
+    assert.equal(remaining.summary.alreadyImported, 4);
+    assert.equal(remaining.summary.ready, 1);
+    const refill = await confirm({ ...envelope, requestId: crypto.randomUUID(), rows: [rows[5]] });
+    assert.equal((await refill.json()).summary.incomeAdded, 300);
+    assert.equal((await (await preview()).json()).summary.alreadyImported, 5);
+    const overlap = await (await preview({ ...envelope, statementHash: 'b'.repeat(64), rows })).json();
+    assert.equal(overlap.summary.possibleDuplicates, 6);
+    assert.equal(overlap.rows[1].matchCount, 2);
+
+    const history = await (await api(`${endpoint}?requestId=${request.requestId}`, 'GET', undefined, owner)).json();
+    assert.equal(history.totalCount, 1);
+    assert.equal(history.imports[0].importId, result.importId);
+    assert.equal((await api(`${endpoint}/${result.importId}`, 'GET', undefined, outsider)).status, 404);
+    assert.equal((await api(`${endpoint}/${result.importId}/retry`, 'POST', {}, outsider)).status, 404);
+    assert.equal((await api(`${endpoint}/${result.importId}`, 'GET', undefined, owner)).status, 200);
+    const fuel = result.rows[1].transactionId;
+    const record = await userAmountModel.findById(fuel).lean();
+    assert.equal(record.importBankId.toString(), owned._id);
+    assert.equal((await api(`transactions/${fuel}`, 'PUT', { amount: 5, amountType: 'Debit', description: 'Edited fuel', amountDate: '2026-12-02', bankId: null }, owner)).status, 200);
+    assert.equal((await (await preview()).json()).rows[1].status, 'already_imported');
+    assert.equal((await api(`transactions/${fuel}`, 'DELETE', undefined, owner)).status, 200);
+    assert.equal((await (await confirm(request)).json()).summary.inserted, 4);
+    assert.equal(await userAmountModel.exists({ _id: fuel }), null);
+});
+
+test('recovers a partially saved statement by retrying only unconfirmed rows', async () => {
+    const email = 'batch-owner@example.com';
+    const password = 'Q4!jx8Da';
+    await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
+    const cookie = cookieOf(await api('auth/session', 'POST', { email, password }));
+    const bank = await (await api('banks', 'POST', { name: 'Bulk fixture bank' }, cookie)).json();
+    const rows = Array.from({ length: 102 }, (_item, index) => ({
+        sourceRowId: `p${Math.floor(index / 25) + 1}-r${index % 25 + 1}`, amountDate: '2026-12-01',
+        description: `Fixture row ${index + 1}`, amount: index % 2 ? 20 : 100, amountType: index % 2 ? 'Debit' : 'Credit',
+    }));
+    const request = { bankId: bank._id, statementHash: 'c'.repeat(64), requestId: crypto.randomUUID(), parserId: 'generic-text-statement', parserVersion: '1', currency: 'INR', rows };
+    const bulk = userAmountModel.bulkWrite;
+    let calls = 0;
+    let releaseFirst;
+    let signalFirst;
+    const firstEntered = new Promise(resolve => { signalFirst = resolve; });
+    const holdFirst = new Promise(resolve => { releaseFirst = resolve; });
+    userAmountModel.bulkWrite = async function (...args) {
+        calls++;
+        if (calls === 1) {
+            signalFirst();
+            await holdFirst;
+        }
+        if (calls === 2) throw new Error('Synthetic second-chunk write failure');
+        return bulk.apply(this, args);
+    };
+    try {
+        const running = api('transactions/imports', 'POST', request, cookie);
+        try {
+            assert.equal(await Promise.race([firstEntered.then(() => true), delay(3000, false, { ref: false })]), true);
+            assert.equal((await api('transactions/imports', 'POST', request, cookie)).status, 202);
+            const contender = await api('transactions/imports', 'POST', { ...request, requestId: crypto.randomUUID() }, cookie);
+            assert.equal(contender.status, 409);
+            assert.equal((await contender.json()).code, 'IMPORT_IN_PROGRESS');
+        } finally {
+            releaseFirst();
+        }
+        const response = await running;
+        assert.equal(response.status, 200);
+        const partial = await response.json();
+        assert.equal(partial.status, 'partial');
+        assert.equal(partial.retryable, true);
+        assert.equal(partial.summary.inserted, 100);
+        assert.equal(partial.summary.incomeAdded, 5000);
+        assert.equal(partial.summary.expensesAdded, 1000);
+        assert.equal(partial.summary.netAdded, 4000);
+        assert.equal(partial.summary.failed, 2);
+        const path = `transactions/imports/${partial.importId}`;
+        const status = await (await api(path, 'GET', undefined, cookie)).json();
+        assert.equal(status.rows.find(row => row.status === 'failed').input.description, 'Fixture row 101');
+        const retried = await (await api(`${path}/retry`, 'POST', {}, cookie)).json();
+        assert.equal(retried.status, 'completed');
+        assert.equal(retried.summary.inserted, 102);
+        assert.equal(retried.summary.incomeAdded, 5100);
+        assert.equal(retried.summary.expensesAdded, 1020);
+        assert.equal(calls, 3);
+        assert.equal((await api(`${path}/retry`, 'POST', {}, cookie)).status, 200);
+        assert.equal(calls, 3);
+        assert.equal(await userAmountModel.countDocuments({ bankId: bank._id }), 102);
+        // Simulate shutdown after the final row results were saved but before the job was finalized.
+        const { statementImportModel } = require('../dist/Models/StatementImport');
+        await statementImportModel.updateOne({ _id: partial.importId }, { $set: { status: 'processing' }, $unset: { completedAt: '' } });
+        const interrupted = await (await api(path, 'GET', undefined, cookie)).json();
+        assert.equal(interrupted.status, 'partial');
+        assert.equal(interrupted.retryable, true);
+        assert.equal(interrupted.summary.inserted, 102);
+        const finalized = await (await api(`${path}/retry`, 'POST', {}, cookie)).json();
+        assert.equal(finalized.status, 'completed');
+        assert.equal(finalized.summary.inserted, 102);
+        assert.equal(calls, 3);
+    } finally {
+        userAmountModel.bulkWrite = bulk;
+    }
 });
