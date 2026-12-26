@@ -20,6 +20,8 @@ interface ImportUploadProps {
     passwordRef: RefObject<HTMLInputElement>;
     onBankChange: (bankId: string) => void;
     onBankAdded: (bank: Bank) => void;
+    onBankUpdated: (bank: Bank) => void;
+    onBankDeleted: (bankId: string) => void;
     onRetryBanks: () => void;
     onChooseFiles: (files: FileList | null) => void;
     onClearDraft: () => void;
@@ -46,6 +48,8 @@ export default function ImportUpload(props: ImportUploadProps) {
         passwordRef,
         onBankChange,
         onBankAdded,
+        onBankUpdated,
+        onBankDeleted,
         onRetryBanks,
         onChooseFiles,
         onClearDraft,
@@ -104,11 +108,14 @@ export default function ImportUpload(props: ImportUploadProps) {
 
             {showAddBank && (
                 <BankEditor
+                    banks={banks}
                     onCancel={() => setShowAddBank(false)}
                     onAdded={bank => {
                         onBankAdded(bank);
                         setShowAddBank(false);
                     }}
+                    onUpdated={onBankUpdated}
+                    onDeleted={onBankDeleted}
                 />
             )}
 

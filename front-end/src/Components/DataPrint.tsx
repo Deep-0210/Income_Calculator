@@ -133,6 +133,7 @@ export default function DataPrint({
     const totalCredit = data?.userTotalCredit[0]?.totalCreditAmount ?? 0;
     const overallDebit = data?.overallTotalDebit ?? totalDebit;
     const overallCredit = data?.overallTotalCredit ?? totalCredit;
+    const overallBalance = Math.round((overallCredit - overallDebit) * 100) / 100;
     const balance = Math.round((credit - debit) * 100) / 100;
     const totalBalance = Math.round((totalCredit - totalDebit) * 100) / 100;
 
@@ -210,6 +211,13 @@ export default function DataPrint({
                         label="Total spent"
                         caption="All banks · all dates"
                         value={data ? overallDebit : undefined}
+                    />
+                    <SummaryCard
+                        kind="balance"
+                        label="Total conclusion"
+                        caption="Earned − spent · all dates"
+                        signed
+                        value={data ? overallBalance : undefined}
                     />
                 </div>
             </section>

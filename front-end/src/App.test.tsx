@@ -439,8 +439,63 @@ test('registration sends the password only once and verifies the code using its 
     expect(window.sessionStorage.getItem('income-calculator-pending-registration')).toBeNull();
 });
 
-test('displays account-wide Total earned and Total spent boxes independently of active filters', async () => {
+test('lists, renames and deletes banks inside the Manage banks popup', async () => {
     window.history.replaceState({}, '', '/dashboard');
+    const sbi = { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'SBI' };
+    const hdfc = { _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', name: 'HDFC' };
+    let currentBanks = [hdfc, sbi];
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+        const path = new URL(url, window.location.origin).pathname;
+        if (path === '/api/v1/auth/session') return json({ name: 'Test User', email: 'user@example.com' });
+        if (path === '/api/v1/banks' && options?.method === 'GET') return json(currentBanks);
+        if (path === `/api/v1/banks/${sbi._id}` && options?.method === 'PUT') {
+            const updated = { _id: sbi._id, name: JSON.parse(String(options.body)).name };
+            currentBanks = currentBanks.map(bank => (bank._id === sbi._id ? updated : bank));
+            return json(updated);
+        }
+        if (path === `/api/v1/banks/${hdfc._id}` && options?.method === 'DELETE') {
+            currentBanks = currentBanks.filter(bank => bank._id !== hdfc._id);
+            return json({ Message: 'Bank deleted.' });
+        }
+        if (path === '/api/v1/transactions') return json(emptyAmounts);
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const bankSelect = await screen.findByLabelText('Bank / account', { exact: false });
+    await waitFor(() => expect(bankSelect).toBeEnabled());
+    fireEvent.change(bankSelect, { target: { value: hdfc._id } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add bank' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Manage banks' });
+    expect(within(dialog).getByText('Saved banks (2)')).toBeInTheDocument();
+    expect(within(dialog).getByText('SBI')).toBeInTheDocument();
+    expect(within(dialog).getByText('HDFC')).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Edit SBI' }));
+    fireEvent.change(within(dialog).getByLabelText('Edit bank name'), { target: { value: 'SBI Savings' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await within(dialog).findByText('SBI Savings');
+    expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining(`/api/v1/banks/${sbi._id}`),
+        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ name: 'SBI Savings' }) }),
+    );
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete HDFC' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm delete HDFC' }));
+    await waitFor(() => expect(within(dialog).queryByText('Saved banks (1)')).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining(`/api/v1/banks/${hdfc._id}`),
+        expect.objectContaining({ method: 'DELETE' }),
+    );
+    expect(bankSelect).toHaveValue('');
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Close' })[1]);
+    expect(screen.queryByRole('dialog', { name: 'Manage banks' })).not.toBeInTheDocument();
+});
+
+test('displays account-wide Total earned, Total spent and signed Total conclusion boxes independently of active filters', async () => {
+    window.history.replaceState({}, '', '/dashboard');
+    let responseTotals = { overallTotalCredit: 15000, overallTotalDebit: 4250.75 };
     const fetchMock = vi.fn(async (url: string) => {
         if (url.endsWith('/api/v1/auth/session')) return json({ name: 'Test User', email: 'user@example.com' });
         if (url.endsWith('/api/v1/banks')) return json([]);
@@ -451,19 +506,26 @@ test('displays account-wide Total earned and Total spent boxes independently of 
                 CreditData: [{ totalCreditAmount: 0 }],
                 userTotalDebit: [{ totalDebitAmount: 0 }],
                 userTotalCredit: [{ totalCreditAmount: 0 }],
-                overallTotalCredit: 15000,
-                overallTotalDebit: 4250.75,
+                ...responseTotals,
             });
         }
         return json({ Message: 'Route not found' }, 404);
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<App />);
+    const firstRender = render(<App />);
     const lifetimeGroup = await screen.findByRole('group', { name: 'Account lifetime totals' });
     expect(within(lifetimeGroup).getByText('Total earned')).toBeInTheDocument();
     expect(within(lifetimeGroup).getByText('15,000.00')).toBeInTheDocument();
     expect(within(lifetimeGroup).getByText('Total spent')).toBeInTheDocument();
     expect(within(lifetimeGroup).getByText('4,250.75')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('Total conclusion')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('+10,749.25')).toBeInTheDocument();
+    firstRender.unmount();
+
+    responseTotals = { overallTotalCredit: 1000, overallTotalDebit: 1500.5 };
+    render(<App />);
+    const negativeGroup = await screen.findByRole('group', { name: 'Account lifetime totals' });
+    expect(within(negativeGroup).getByText('−500.50')).toBeInTheDocument();
 });
 
 test('restores pending email verification after a reload and resends without asking for the password again', async () => {

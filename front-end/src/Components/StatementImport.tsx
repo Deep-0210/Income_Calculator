@@ -583,6 +583,16 @@ export default function StatementImport(props: DashboardSessionProps) {
                             setBanks(current => [...current, bank].sort((a, b) => a.name.localeCompare(b.name)));
                             setBankId(bank._id);
                         }}
+                        onBankUpdated={updated => {
+                            setBanks(current => (
+                                current.map(item => (item._id === updated._id ? updated : item))
+                                    .sort((a, b) => a.name.localeCompare(b.name))
+                            ));
+                        }}
+                        onBankDeleted={deletedId => {
+                            setBanks(current => current.filter(item => item._id !== deletedId));
+                            if (bankId === deletedId) setBankId('');
+                        }}
                         onRetryBanks={() => setBankReload(value => value + 1)}
                         onChooseFiles={chooseFiles}
                         onClearDraft={clearDraft}
