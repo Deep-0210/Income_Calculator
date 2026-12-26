@@ -1,0 +1,324 @@
+.import-workspace {
+    display: grid;
+    gap: 18px;
+    width: min(100%, 1120px);
+    margin-inline: auto;
+}
+
+.import-top-line,
+.import-section-heading,
+.import-footer,
+.import-file,
+.import-pagination,
+.import-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.import-top-line,
+.import-section-heading,
+.import-footer,
+.import-file {
+    justify-content: space-between;
+}
+
+.import-heading {
+    margin: 0;
+}
+
+.import-steps {
+    display: flex;
+    padding: 0;
+    margin: 0;
+    gap: 8px;
+}
+
+.import-steps li {
+    flex: 1;
+    border-bottom: 2px solid var(--app-divider);
+    padding: 7px 8px 10px;
+    color: var(--app-muted);
+    font-size: 0.875rem;
+}
+
+.import-steps [aria-current='step'] {
+    border-color: var(--app-accent);
+    color: var(--app-text);
+    font-weight: 700;
+}
+
+.import-panel,
+.import-form {
+    display: grid;
+    gap: 16px;
+}
+
+.import-panel {
+    overflow-wrap: anywhere;
+    padding: clamp(12px, 2vw, 22px);
+}
+
+.import-section-heading h2 {
+    margin: 0;
+    font-size: clamp(1.15rem, 3vw, 1.5rem);
+    font-weight: 700;
+}
+
+.import-section-heading p,
+.import-privacy,
+.import-excerpt,
+.import-history span:not(.import-status),
+.import-file span,
+.import-footer p {
+    color: var(--app-muted);
+    font-size: 0.875rem;
+}
+
+.import-upload,
+.import-result {
+    width: min(100%, 680px);
+    margin-inline: auto;
+}
+
+.import-drop {
+    display: grid;
+    justify-items: center;
+    gap: 10px;
+    padding: clamp(18px, 4vw, 32px);
+    border: 1px dashed var(--app-border);
+    border-radius: 14px;
+    text-align: center;
+    background: var(--app-surface);
+}
+
+.import-drop[data-dragging='true'] {
+    border-color: var(--app-accent);
+    background: var(--app-hover);
+}
+
+.import-drop p {
+    color: var(--app-muted);
+    font-size: 0.9rem;
+}
+
+.import-upload-icon {
+    display: grid;
+    place-items: center;
+    width: 48px;
+    height: 48px;
+    border-radius: 13px;
+    background: var(--app-hover);
+    color: var(--app-accent);
+    font-size: 24px;
+}
+
+.import-file,
+.import-warning,
+.import-progress {
+    padding: 12px;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-surface);
+}
+
+.import-file span,
+.import-excerpt,
+.import-history span:not(.import-status),
+.import-table small {
+    display: block;
+}
+
+.import-warning {
+    border-color: color-mix(in srgb, var(--dashboard-expense) 36%, var(--app-divider));
+}
+
+.import-warning details,
+.import-warning summary {
+    margin-bottom: 6px;
+}
+
+.import-warning ul {
+    margin: 7px 0;
+    padding-inline-start: 20px;
+    list-style: disc;
+}
+
+.import-source-totals {
+    color: var(--app-muted);
+    font-size: 0.875rem;
+}
+
+.import-source-totals summary {
+    cursor: pointer;
+    width: fit-content;
+}
+
+.import-mapping-actions { margin-bottom: 12px; }
+.import-mapping-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 12px;
+}
+
+.import-mapping-example {
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-surface);
+}
+
+.import-mapping-example table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.import-mapping-example th, .import-mapping-example td {
+    padding: 9px 12px;
+    min-width: 100px;
+    border-bottom: 1px solid var(--app-divider);
+    text-align: start;
+}
+.import-mapping-example th { color: var(--app-muted); }
+
+.import-password,
+.import-edit-grid,
+.import-review-controls {
+    display: grid;
+    gap: 10px;
+}
+
+.import-password { grid-template-columns: minmax(0, 1fr) auto; }
+.import-edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.import-review-controls { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.import-review-controls .import-actions { grid-column: 1 / -1; }
+.import-review-controls label svg { display: inline; vertical-align: middle; }
+.import-upload-actions { justify-content: flex-end; }
+.import-progress progress { width: 100%; accent-color: var(--app-accent); }
+
+.import-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.import-metrics > div {
+    display: grid;
+    gap: 4px;
+    padding: 12px;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-surface);
+}
+
+.import-metrics span { color: var(--app-muted); font-size: 0.8rem; }
+.import-metrics strong, .import-totals dd { font-variant-numeric: tabular-nums; }
+
+.import-status {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    gap: 5px;
+    padding: 3px 8px;
+    border: 1px solid var(--app-divider);
+    border-radius: 8px;
+    color: var(--app-muted);
+    font-size: 0.82rem;
+    font-weight: 650;
+}
+
+.import-status[data-status='ready'] { color: var(--dashboard-income); }
+.import-status[data-status='invalid'],
+.import-status[data-status='possible_duplicate'] { color: var(--dashboard-expense); }
+
+.import-check {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 0.9rem;
+}
+
+.import-check input,
+.import-row-select input {
+    accent-color: var(--app-accent);
+    width: 17px;
+    height: 17px;
+    flex: 0 0 17px;
+}
+
+.import-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+}
+
+.import-table td,
+.import-table th {
+    padding: 10px 8px;
+    border-bottom: 1px solid var(--app-divider);
+    text-align: start;
+}
+
+.import-table th {
+    color: var(--app-muted);
+    font-weight: 650;
+}
+
+.import-table small { margin-top: 3px; color: var(--app-muted); }
+.import-row-select, .import-row-date, .import-row-amount { white-space: nowrap; }
+.import-row-actions button { display: block; text-align: start; min-height: 30px; }
+.import-pagination { justify-content: flex-end; }
+.import-pagination select { width: auto; }
+.import-footer { border-top: 1px solid var(--app-divider); padding-top: 12px; }
+
+.import-dialog { max-height: calc(100dvh - 24px); overflow: auto; }
+.import-dialog textarea { min-height: 72px; padding-block: 8px; }
+.import-dialog .dashboard-delete-actions { flex-wrap: wrap; }
+.import-totals { display: grid; gap: 8px; }
+.import-totals > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--app-divider);
+}
+.import-totals dd { margin: 0; font-weight: 700; }
+.import-history, .import-matches { display: grid; gap: 8px; }
+.import-history li, .import-matches li {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--app-divider);
+}
+
+@media (max-width: 767px) {
+    .import-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .import-table, .import-table tbody { display: block; }
+    .import-table thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+    .import-table tbody { display: grid; gap: 8px; }
+    .import-table tr {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        gap: 6px 10px;
+        padding: 12px;
+        border: 1px solid var(--app-divider);
+        border-radius: 10px;
+    }
+    .import-table td { padding: 0; border: 0; }
+    .import-row-select { grid-row: 1 / 4; grid-column: 1; }
+    .import-row-description { grid-row: 1; grid-column: 2 / -1; }
+    .import-row-date { grid-row: 2; grid-column: 2; }
+    .import-row-kind { grid-row: 3; grid-column: 2; color: var(--app-muted); }
+    .import-row-amount { grid-row: 2; grid-column: 3; text-align: end; }
+    .import-row-status { grid-row: 4; grid-column: 2 / -1; }
+    .import-row-actions { grid-row: 5; grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px 12px; }
+}
+
+@media (max-width: 400px) {
+    .import-review-controls, .import-edit-grid { grid-template-columns: minmax(0, 1fr); }
+    .import-footer .import-actions, .import-upload-actions { width: 100%; }
+    .import-footer .dashboard-primary, .import-upload-actions .dashboard-primary { flex: 1 1 100%; }
+}

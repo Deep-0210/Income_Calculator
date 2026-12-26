@@ -29,6 +29,57 @@ test('checks the server session and removes the legacy browser-stored token', as
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/auth/session'), expect.objectContaining({ method: 'GET', credentials: 'include' }));
 });
 
+test('recovers a password from sign-in, keeps the reset request on reload, and returns to sign-in', async () => {
+    const resetToken = 'b'.repeat(64);
+    const email = 'recovery@example.com';
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+        if (url.endsWith('/auth/session')) return json({ Message: 'Unauthorized Access' }, 401);
+        if (url.endsWith('/auth/password-resets')) return json({ Message: 'If an account uses this email address, a reset code will be sent.', resetToken }, 202);
+        if (url.endsWith('/auth/password-resets/confirm')) {
+            return JSON.parse(String(options?.body)).otp === '012345'
+                ? json({ Message: 'Password updated.' })
+                : json({ Message: 'This reset code is invalid.' }, 400);
+        }
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const original = render(<App />);
+    await screen.findByRole('link', { name: 'Forgot password?' });
+    fireEvent.change(screen.getByLabelText('Email address'), { target: { value: 'RECOVERY@example.com' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Forgot password?' }));
+    expect(window.location.pathname).toBe('/forgot-password');
+    expect(screen.getByLabelText('Email address')).toHaveValue('RECOVERY@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Send reset code' }));
+    await screen.findByRole('heading', { name: 'Reset your password' });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/auth/password-resets'),
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ email }) }));
+    original.unmount();
+    render(<App />);
+    const codeField = await screen.findByLabelText('Reset code');
+    expect(screen.getByRole('button', { name: /Resend code in/ })).toBeDisabled();
+    expect(codeField).toHaveValue('');
+    fireEvent.change(codeField, { target: { value: '111111' } });
+    fireEvent.change(screen.getByLabelText('New password', { exact: true }), { target: { value: 'J4!ta8Wq' } });
+    const requirements = screen.getByRole('list', { name: 'Password requirements' });
+    expect(within(requirements).getByText('One special character').closest('li')).toHaveAttribute('data-met', 'true');
+    fireEvent.change(screen.getByLabelText('Confirm new password', { exact: true }), { target: { value: 'mismatch' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+    await screen.findByText('Passwords must match');
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/confirm'))).toHaveLength(0);
+    fireEvent.change(screen.getByLabelText('Confirm new password', { exact: true }), { target: { value: 'J4!ta8Wq' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+    await screen.findByText('This reset code is invalid.');
+    fireEvent.change(codeField, { target: { value: '012 345' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
+    await screen.findByRole('heading', { name: 'Password updated' });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/auth/password-resets/confirm'),
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ email, resetToken, otp: '012345', password: 'J4!ta8Wq' }) }));
+    expect(window.sessionStorage.getItem('income-calculator-pending-password-reset')).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Back to sign in' }));
+    await screen.findByRole('button', { name: 'Sign in' });
+    expect(window.location.pathname).toBe('/');
+});
+
 test('defaults to dark mode even with a light system appearance and saves the selected theme', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ Message: 'Unauthorized Access' }, 401)));
     const media = Object.assign(new EventTarget(), { matches: false });

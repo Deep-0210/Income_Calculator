@@ -2,7 +2,7 @@ const configuredApi = import.meta.env.VITE_API_BASE_URL ?? import.meta.env.REACT
 const apiBase = (configuredApi || (import.meta.env.DEV ? `${window.location.protocol}//${window.location.hostname}:3010` : '')).replace(/\/+$/, '');
 
 export class ApiError extends Error {
-    constructor(message: string, public readonly status: number) {
+    constructor(message: string, public readonly status: number, public readonly code?: string, public readonly details?: Record<string, unknown>) {
         super(message);
         this.name = 'ApiError';
     }
@@ -32,7 +32,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
             window.dispatchEvent(new Event('session-expired'));
         }
         const message = typeof data?.Message === 'string' ? data.Message : 'The request could not be completed.';
-        throw new ApiError(message, response.status);
+        throw new ApiError(message, response.status, typeof data?.code === 'string' ? data.code : undefined, data ?? undefined);
     }
     if (data === null) throw new ApiError('The server returned an invalid response.', response.status);
     return data as T;

@@ -1,0 +1,500 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 4 /Kids [4 0 R 6 0 R 8 0 R 10 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 5901 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 750 Tm (HDFC synthetic statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 728 Tm (Account ending 1234) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 710 Tm (Statement period: 01/12/2026 - 05/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 692 Tm (Currency: INR) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 674 Tm (Opening balance: 10,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 646 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 646 Tm (Narration) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 646 Tm (Reference) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 646 Tm (Withdrawal) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 646 Tm (Deposit) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 646 Tm (Running balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 624 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 624 Tm (Fixture transaction 1) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 624 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 624 Tm (10,100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 606 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 606 Tm (Fixture transaction 2) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 606 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 606 Tm (10,080.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 588 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 588 Tm (Fixture transaction 3) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 588 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 588 Tm (10,180.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 570 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 570 Tm (Fixture transaction 4) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 570 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 570 Tm (10,160.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 552 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 552 Tm (Fixture transaction 5) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 552 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 552 Tm (10,260.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 534 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 534 Tm (Fixture transaction 6) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 534 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 534 Tm (10,240.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 516 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 516 Tm (Fixture transaction 7) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 516 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 516 Tm (10,340.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 498 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 498 Tm (Fixture transaction 8) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 498 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 498 Tm (10,320.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 480 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 480 Tm (Fixture transaction 9) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 480 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 480 Tm (10,420.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 462 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 462 Tm (Fixture transaction 10) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 462 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 462 Tm (10,400.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 444 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 444 Tm (Fixture transaction 11) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 444 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 444 Tm (10,500.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 426 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 426 Tm (Fixture transaction 12) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 426 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 426 Tm (10,480.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 408 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 408 Tm (Fixture transaction 13) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 408 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 408 Tm (10,580.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 390 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 390 Tm (Fixture transaction 14) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 390 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 390 Tm (10,560.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 372 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 372 Tm (Fixture transaction 15) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 372 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 372 Tm (10,660.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 354 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 354 Tm (Fixture transaction 16) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 354 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 354 Tm (10,640.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 336 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 336 Tm (Fixture transaction 17) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 336 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 336 Tm (10,740.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 318 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 318 Tm (Fixture transaction 18) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 318 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 318 Tm (10,720.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 300 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 300 Tm (Fixture transaction 19) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 300 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 300 Tm (10,820.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 282 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 282 Tm (Fixture transaction 20) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 282 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 282 Tm (10,800.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 264 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 264 Tm (Fixture transaction 21) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 264 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 264 Tm (10,900.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 246 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 246 Tm (Fixture transaction 22) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 246 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 246 Tm (10,880.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 228 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 228 Tm (Fixture transaction 23) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 228 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 228 Tm (10,980.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 210 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 210 Tm (Fixture transaction 24) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 210 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 210 Tm (10,960.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 192 Tm (01/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 192 Tm (Fixture transaction 25) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 192 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 192 Tm (11,060.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 34 Tm (Page 1 of 4) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 5650 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 750 Tm (HDFC synthetic statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 646 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 646 Tm (Narration) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 646 Tm (Reference) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 646 Tm (Withdrawal) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 646 Tm (Deposit) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 646 Tm (Running balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 624 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 624 Tm (Fixture transaction 26) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 624 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 624 Tm (11,040.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 606 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 606 Tm (Fixture transaction 27) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 606 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 606 Tm (11,140.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 588 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 588 Tm (Fixture transaction 28) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 588 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 588 Tm (11,120.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 570 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 570 Tm (Fixture transaction 29) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 570 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 570 Tm (11,220.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 552 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 552 Tm (Fixture transaction 30) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 552 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 552 Tm (11,200.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 534 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 534 Tm (Fixture transaction 31) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 534 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 534 Tm (11,300.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 516 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 516 Tm (Fixture transaction 32) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 516 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 516 Tm (11,280.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 498 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 498 Tm (Fixture transaction 33) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 498 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 498 Tm (11,380.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 480 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 480 Tm (Fixture transaction 34) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 480 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 480 Tm (11,360.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 462 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 462 Tm (Fixture transaction 35) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 462 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 462 Tm (11,460.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 444 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 444 Tm (Fixture transaction 36) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 444 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 444 Tm (11,440.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 426 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 426 Tm (Fixture transaction 37) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 426 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 426 Tm (11,540.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 408 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 408 Tm (Fixture transaction 38) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 408 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 408 Tm (11,520.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 390 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 390 Tm (Fixture transaction 39) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 390 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 390 Tm (11,620.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 372 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 372 Tm (Fixture transaction 40) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 372 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 372 Tm (11,600.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 354 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 354 Tm (Fixture transaction 41) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 354 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 354 Tm (11,700.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 336 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 336 Tm (Fixture transaction 42) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 336 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 336 Tm (11,680.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 318 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 318 Tm (Fixture transaction 43) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 318 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 318 Tm (11,780.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 300 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 300 Tm (Fixture transaction 44) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 300 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 300 Tm (11,760.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 282 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 282 Tm (Fixture transaction 45) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 282 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 282 Tm (11,860.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 264 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 264 Tm (Fixture transaction 46) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 264 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 264 Tm (11,840.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 246 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 246 Tm (Fixture transaction 47) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 246 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 246 Tm (11,940.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 228 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 228 Tm (Fixture transaction 48) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 228 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 228 Tm (11,920.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 210 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 210 Tm (Fixture transaction 49) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 210 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 210 Tm (12,020.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 192 Tm (02/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 192 Tm (Fixture transaction 50) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 192 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 192 Tm (12,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 34 Tm (Page 2 of 4) Tj ET
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 5651 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 750 Tm (HDFC synthetic statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 646 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 646 Tm (Narration) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 646 Tm (Reference) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 646 Tm (Withdrawal) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 646 Tm (Deposit) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 646 Tm (Running balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 624 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 624 Tm (Fixture transaction 51) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 624 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 624 Tm (12,100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 606 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 606 Tm (Fixture transaction 52) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 606 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 606 Tm (12,080.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 588 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 588 Tm (Fixture transaction 53) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 588 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 588 Tm (12,180.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 570 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 570 Tm (Fixture transaction 54) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 570 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 570 Tm (12,160.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 552 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 552 Tm (Fixture transaction 55) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 552 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 552 Tm (12,260.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 534 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 534 Tm (Fixture transaction 56) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 534 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 534 Tm (12,240.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 516 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 516 Tm (Fixture transaction 57) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 516 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 516 Tm (12,340.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 498 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 498 Tm (Fixture transaction 58) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 498 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 498 Tm (12,320.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 480 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 480 Tm (Fixture transaction 59) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 480 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 480 Tm (12,420.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 462 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 462 Tm (Fixture transaction 60) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 462 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 462 Tm (12,400.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 444 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 444 Tm (Fixture transaction 61) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 444 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 444 Tm (12,500.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 426 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 426 Tm (Fixture transaction 62) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 426 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 426 Tm (12,480.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 408 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 408 Tm (Fixture transaction 63) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 408 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 408 Tm (12,580.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 390 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 390 Tm (Fixture transaction 64) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 390 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 390 Tm (12,560.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 372 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 372 Tm (Fixture transaction 65) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 372 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 372 Tm (12,660.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 354 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 354 Tm (Fixture transaction 66) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 354 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 354 Tm (12,640.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 336 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 336 Tm (Fixture transaction 67) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 336 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 336 Tm (12,740.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 318 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 318 Tm (Fixture transaction 68) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 318 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 318 Tm (12,720.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 300 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 300 Tm (Fixture transaction 69) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 300 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 300 Tm (12,820.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 282 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 282 Tm (Fixture transaction 70) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 282 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 282 Tm (12,800.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 264 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 264 Tm (Fixture transaction 71) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 264 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 264 Tm (12,900.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 246 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 246 Tm (Fixture transaction 72) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 246 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 246 Tm (12,880.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 228 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 228 Tm (Fixture transaction 73) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 228 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 228 Tm (12,980.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 210 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 210 Tm (Fixture transaction 74) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 210 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 210 Tm (12,960.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 192 Tm (03/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 192 Tm (Fixture transaction 75) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 192 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 192 Tm (13,060.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 34 Tm (Page 3 of 4) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 5848 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 750 Tm (HDFC synthetic statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 646 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 646 Tm (Narration) Tj ET
+BT /F1 10 Tf 1 0 0 1 282 646 Tm (Reference) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 646 Tm (Withdrawal) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 646 Tm (Deposit) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 646 Tm (Running balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 624 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 624 Tm (Fixture transaction 76) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 624 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 624 Tm (13,040.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 606 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 606 Tm (Fixture transaction 77) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 606 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 606 Tm (13,140.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 588 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 588 Tm (Fixture transaction 78) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 588 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 588 Tm (13,120.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 570 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 570 Tm (Fixture transaction 79) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 570 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 570 Tm (13,220.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 552 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 552 Tm (Fixture transaction 80) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 552 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 552 Tm (13,200.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 534 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 534 Tm (Fixture transaction 81) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 534 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 534 Tm (13,300.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 516 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 516 Tm (Fixture transaction 82) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 516 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 516 Tm (13,280.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 498 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 498 Tm (Fixture transaction 83) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 498 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 498 Tm (13,380.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 480 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 480 Tm (Fixture transaction 84) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 480 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 480 Tm (13,360.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 462 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 462 Tm (Fixture transaction 85) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 462 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 462 Tm (13,460.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 444 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 444 Tm (Fixture transaction 86) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 444 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 444 Tm (13,440.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 426 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 426 Tm (Fixture transaction 87) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 426 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 426 Tm (13,540.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 408 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 408 Tm (Fixture transaction 88) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 408 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 408 Tm (13,520.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 390 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 390 Tm (Fixture transaction 89) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 390 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 390 Tm (13,620.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 372 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 372 Tm (Fixture transaction 90) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 372 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 372 Tm (13,600.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 354 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 354 Tm (Fixture transaction 91) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 354 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 354 Tm (13,700.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 336 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 336 Tm (Fixture transaction 92) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 336 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 336 Tm (13,680.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 318 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 318 Tm (Fixture transaction 93) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 318 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 318 Tm (13,780.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 300 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 300 Tm (Fixture transaction 94) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 300 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 300 Tm (13,760.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 282 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 282 Tm (Fixture transaction 95) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 282 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 282 Tm (13,860.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 264 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 264 Tm (Fixture transaction 96) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 264 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 264 Tm (13,840.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 246 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 246 Tm (Fixture transaction 97) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 246 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 246 Tm (13,940.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 228 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 228 Tm (Fixture transaction 98) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 228 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 228 Tm (13,920.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 210 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 210 Tm (Fixture transaction 99) Tj ET
+BT /F1 10 Tf 1 0 0 1 448 210 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 210 Tm (14,020.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 192 Tm (04/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 112 192 Tm (Fixture transaction 100) Tj ET
+BT /F1 10 Tf 1 0 0 1 370 192 Tm (20.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 523 192 Tm (14,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 162 Tm (Total deposits: 5,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 144 Tm (Total withdrawals: 1,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 126 Tm (Closing balance: 14,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 34 Tm (Page 4 of 4) Tj ET
+endstream
+endobj
+xref
+0 12
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000134 00000 n 
+0000000231 00000 n 
+0000000357 00000 n 
+0000006309 00000 n 
+0000006435 00000 n 
+0000012136 00000 n 
+0000012262 00000 n 
+0000017964 00000 n 
+0000018092 00000 n 
+trailer
+<< /Size 12 /Root 1 0 R >>
+startxref
+23992
+%%EOF

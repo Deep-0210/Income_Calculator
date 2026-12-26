@@ -10,10 +10,22 @@ const userAmount = new mongoose.Schema({
     date: { type: String, required: true },
     amountDateMonth: { type: Number, required: true, min: 1, max: 12 },
     amountDateYear: { type: Number, required: true, min: 1900, max: 9999 },
+    importId: { type: Schema.Types.ObjectId, immutable: true },
+    importBankId: { type: Schema.Types.ObjectId, immutable: true },
+    importKey: { type: String, immutable: true },
+    importReference: { type: String, maxlength: 128, immutable: true },
 }, { timestamps: true });
 
 userAmount.index({ user: 1, amountDateYear: 1, amountDateMonth: 1, date: -1, _id: -1 });
 userAmount.index({ user: 1, date: -1, _id: -1 });
 userAmount.index({ user: 1, bankId: 1, date: -1, _id: -1 });
+userAmount.index({ user: 1, importBankId: 1, date: 1 }, {
+    name: 'import_bank_transaction_date',
+    partialFilterExpression: { importBankId: { $type: 'objectId' } },
+});
+userAmount.index({ user: 1, importBankId: 1, importKey: 1 }, {
+    unique: true,
+    partialFilterExpression: { importBankId: { $type: 'objectId' }, importKey: { $type: 'string' } },
+});
 
 export const userAmountModel = mongoose.model('userAmount', userAmount);

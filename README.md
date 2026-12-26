@@ -1,6 +1,6 @@
 # Income Calculator
 
-The application uses a React frontend and an Express/MongoDB backend. Node.js 22.12 or newer is required for the current toolchain.
+The application uses a React frontend and an Express/MongoDB backend. Use Node.js 22.13 or newer in the Node.js 22 line, or Node.js 24 or newer.
 
 ## Local development
 
@@ -30,6 +30,11 @@ The application API uses the `/api/v1` prefix. Set the frontend API base URL to 
 | `POST` | `/api/v1/banks` | Add a bank name |
 | `GET` | `/api/v1/transactions?page=1&limit=10&month=1&year=2026` | List and summarize monthly transactions |
 | `POST` | `/api/v1/transactions` | Create a transaction |
+| `POST` | `/api/v1/transactions/imports/preview` | Validate candidate rows and check for duplicates |
+| `POST` | `/api/v1/transactions/imports` | Save confirmed rows with a UUID request ID |
+| `GET` | `/api/v1/transactions/imports` | List recent imports |
+| `GET` | `/api/v1/transactions/imports/:importId` | Get the status and row outcomes for an import |
+| `POST` | `/api/v1/transactions/imports/:importId/retry` | Retry unfinished rows from a confirmed import |
 | `PUT` | `/api/v1/transactions/:id` | Update a transaction |
 | `DELETE` | `/api/v1/transactions/:id` | Delete a transaction |
 | `GET` | `/api/v1/admin/logs` | Administrator-only logs |
@@ -39,6 +44,16 @@ Deploy the updated frontend and backend together because the API paths and trans
 New registrations include a full name. Existing users can edit their profile from the dashboard. Email changes require matching `email` and `confirmEmail` fields, the current password, and separate six-digit verification codes delivered to the current and new addresses. Codes expire after ten minutes, can be requested again after one minute, and are bound to the originating session. A successful email change rotates the session and invalidates prior sessions. Add a bank using `POST /api/v1/banks` with a `name`, then select the returned `_id` as `bankId` when creating or editing a transaction. Omit the bank or use `null` to create an unassigned transaction; `null` explicitly clears a bank on edit. Historical free-text bank names are automatically linked to each user's saved banks. Existing unassigned transactions remain accessible.
 
 Transaction filters support a monthly period (`month`, `year`), a custom inclusive date range (`from`, `to` in `YYYY-MM-DD` format), or `period=all`. Combine the period with optional `bankId` (a saved bank ID or `none`), `amountType` (`Debit` or `Credit`), and `search` (description text). For example, `/api/v1/transactions?page=1&limit=10&from=2026-01-01&to=2026-01-31&amountType=Debit`. Pagination and period totals apply to all matching transactions; all-time totals retain the selected bank, type, and description filters across dates.
+
+## Bank statement import
+
+Open **Transactions → Import statement** on the dashboard, select a saved bank account, and choose a text-based INR PDF. The browser reads the document using the supplied PDF password when required. Review the extracted rows, correct or exclude exceptions, then confirm the selected transactions. Import history provides results and lets you retry unfinished writes.
+
+The importer recognizes the HDFC-style layout and multi-line savings statements, and can detect common transaction tables from other banks. It handles separate debit and credit columns, a signed amount, or an amount alongside a debit/credit indicator. If the layout or numeric date order is ambiguous, use **Match statement columns** to identify the fields from a local sample. You can also adjust the columns from the review screen. When a running balance is available, the importer uses it to check extracted transactions. Import supports text-based INR PDFs. For image-only statements, download a text-based PDF from your bank.
+
+The PDF and its password stay on the device. The API receives the normalized transaction data and source identifiers used for duplicate detection. An identical PDF for the same saved account skips source rows already imported. Possible matches to other transactions require explicit review. Requests support up to 1,000 rows and 3 MiB of JSON per preview or confirmation. The local reader accepts one file up to 10 MiB and 100 pages.
+
+The synthetic fixtures live in `front-end/test/fixtures`. With qpdf on your PATH, run `node front-end/test/fixtures/generate-statements.mjs` from the repository root to regenerate them. The protected fixture password is `Statement-QA-123`. Run the frontend tests for PDF recognition and the backend integration suite for scoped idempotency, totals, concurrent requests, and recovery from a partial write.
 
 ## Production
 

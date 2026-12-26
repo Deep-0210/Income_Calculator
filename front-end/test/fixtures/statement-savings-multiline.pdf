@@ -1,0 +1,91 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [4 0 R 6 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 1509 >>
+stream
+BT /F1 10 Tf 1 0 0 1 407 750 Tm (Savings Account) Tj ET
+BT /F1 10 Tf 1 0 0 1 28 728 Tm (Account Number) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 728 Tm (999999900001234) Tj ET
+BT /F1 10 Tf 1 0 0 1 28 710 Tm (Currency) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 710 Tm (INR) Tj ET
+BT /F1 10 Tf 1 0 0 1 28 692 Tm (Statement Period) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 692 Tm (01-12-2026 to 04-12-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 640 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 96 648 Tm (Transaction) Tj ET
+BT /F1 10 Tf 1 0 0 1 116 632 Tm (Id) Tj ET
+BT /F1 10 Tf 1 0 0 1 229 640 Tm (Remarks) Tj ET
+BT /F1 10 Tf 1 0 0 1 361 648 Tm (Debit) Tj ET
+BT /F1 10 Tf 1 0 0 1 350 632 Tm (Amount \(INR\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 439 648 Tm (Credit) Tj ET
+BT /F1 10 Tf 1 0 0 1 429 632 Tm (Amount \(INR\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 509 640 Tm (Balance \(INR\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 29 604 Tm (01-12-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 99 604 Tm (QA-101) Tj ET
+BT /F1 10 Tf 1 0 0 1 179 614 Tm (Customer transfer) Tj ET
+BT /F1 10 Tf 1 0 0 1 179 604 Tm (Account 999999900001234) Tj ET
+BT /F1 10 Tf 1 0 0 1 179 594 Tm (Invoice 8) Tj ET
+BT /F1 10 Tf 1 0 0 1 428 604 Tm (1250.00\(Cr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 508 604 Tm (9250.00\(Cr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 29 565 Tm (02-12-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 99 565 Tm (QA-102) Tj ET
+BT /F1 10 Tf 1 0 0 1 179 565 Tm (Supply purchase) Tj ET
+BT /F1 10 Tf 1 0 0 1 351 565 Tm (70.50\(Dr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 508 565 Tm (9179.50\(Cr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 530 30 Tm (Page 1 of 2) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 1038 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 640 Tm (Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 96 648 Tm (Transaction) Tj ET
+BT /F1 10 Tf 1 0 0 1 116 632 Tm (Id) Tj ET
+BT /F1 10 Tf 1 0 0 1 229 640 Tm (Remarks) Tj ET
+BT /F1 10 Tf 1 0 0 1 361 648 Tm (Debit) Tj ET
+BT /F1 10 Tf 1 0 0 1 350 632 Tm (Amount \(INR\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 439 648 Tm (Credit) Tj ET
+BT /F1 10 Tf 1 0 0 1 429 632 Tm (Amount \(INR\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 509 640 Tm (Balance \(INR\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 29 604 Tm (03-12-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 99 604 Tm (QA-103) Tj ET
+BT /F1 10 Tf 1 0 0 1 179 609 Tm (Service) Tj ET
+BT /F1 10 Tf 1 0 0 1 179 599 Tm (fee) Tj ET
+BT /F1 10 Tf 1 0 0 1 351 604 Tm (2.00\(Dr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 508 604 Tm (9177.50\(Cr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 29 565 Tm (04-12-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 99 565 Tm (QA-104) Tj ET
+BT /F1 10 Tf 1 0 0 1 179 565 Tm (Refund) Tj ET
+BT /F1 10 Tf 1 0 0 1 428 565 Tm (50.00\(Cr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 508 565 Tm (9227.50\(Cr\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 530 30 Tm (Page 2 of 2) Tj ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000344 00000 n 
+0000001904 00000 n 
+0000002030 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+3119
+%%EOF

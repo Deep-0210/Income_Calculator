@@ -1,49 +1,16 @@
-import { ChangeEvent, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useFormik } from 'formik';
 import * as yup from 'yup';
-import { LuArrowRight, LuCircle, LuCircleAlert, LuCircleCheck, LuEye, LuEyeOff, LuLoaderCircle, LuLockKeyhole, LuMail, LuUserRound } from 'react-icons/lu';
+import { LuArrowRight, LuCircleAlert, LuLoaderCircle, LuMail, LuUserRound } from 'react-icons/lu';
 import { errorMessage } from '../Service/Service';
 import { Credentials, RegistrationCredentials } from './Types/Type';
 import { nameSchema } from '../Validation/Name';
+import { emailSchema, loginPassword, newPasswordSchema } from '../Validation/Credentials';
 import AuthLayout from './AuthLayout';
+import PasswordField from './PasswordField';
 
-const loginPassword = yup.string().max(1024, 'Password is too long').required('Password is required');
-
-type PasswordRequirement = {
-    label: string;
-    message: string;
-    check: (values: RegistrationCredentials) => boolean;
-};
-
-const passwordRequirements: PasswordRequirement[] = [
-    { label: 'At least 8 characters', message: 'Use at least 8 characters', check: ({ password }) => Array.from(password).length >= 8 },
-    { label: 'One uppercase letter', message: 'Include an uppercase letter', check: ({ password }) => /\p{Lu}/u.test(password) },
-    { label: 'One lowercase letter', message: 'Include a lowercase letter', check: ({ password }) => /\p{Ll}/u.test(password) },
-    { label: 'One number', message: 'Include a number', check: ({ password }) => /\p{Nd}/u.test(password) },
-    { label: 'One special character', message: 'Include a special character', check: ({ password }) => /[\p{P}\p{S}]/u.test(password) },
-    { label: 'No name or email username', message: 'Avoid your name or email username', check: ({ password, name, email }) => !containsPersonalInfo(password, name, email) },
-    { label: 'At most 72 UTF-8 bytes', message: 'Password must be at most 72 UTF-8 bytes', check: ({ password }) => new TextEncoder().encode(password).length <= 72 },
-];
-
-const registrationPassword = loginPassword.test('requirements', (password, context) => {
-    const { name = '', email = '' } = context.parent;
-    const unmet = passwordRequirements.find(requirement => !requirement.check({ password, name, email }));
-    return unmet ? context.createError({ message: unmet.message }) : true;
-});
-const emailSchema = yup.string().trim().email('Enter a valid email address').max(254).required('Email is required');
-
-function containsPersonalInfo(password: string, name: string, email: string): boolean {
-    const normalize = (value: string) => value.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '');
-    const compactPassword = normalize(password).replace(/[^\p{L}\p{N}]/gu, '');
-
-    return [name, email.split('@')[0]].some(value => {
-        const normalized = normalize(value);
-        const parts = [normalized.replace(/[^\p{L}\p{N}]/gu, ''), ...normalized.split(/[^\p{L}]+/u)];
-        // Ignore short fragments that commonly occur by chance in unrelated passwords.
-        return parts.some(part => Array.from(part).length >= 3 && compactPassword.includes(part));
-    });
-}
+const registrationPassword = newPasswordSchema(true);
 
 type CredentialsFormProps =
     | { registration: true; onSubmit: (values: RegistrationCredentials) => Promise<void> }
@@ -51,7 +18,6 @@ type CredentialsFormProps =
 
 export default function CredentialsForm(props: CredentialsFormProps) {
     const registration = props.registration === true;
-    const [showPassword, setShowPassword] = useState(false);
     const nameInput = useRef<HTMLInputElement>(null);
     const emailInput = useRef<HTMLInputElement>(null);
     const passwordInput = useRef<HTMLInputElement>(null);
@@ -123,38 +89,18 @@ export default function CredentialsForm(props: CredentialsFormProps) {
                     </div>
                     {emailError && <p id="email-error" role="alert" className="auth-field-error">{emailError}</p>}
                 </div>
-                <div className="auth-field">
-                    <label htmlFor="password">Password</label>
-                    <div className="auth-input" data-invalid={!!passwordError}>
-                        <LuLockKeyhole aria-hidden="true" className="auth-field-icon" />
-                        <input
-                            {...form.getFieldProps('password')}
-                            ref={passwordInput} type={showPassword ? 'text' : 'password'} id="password"
-                            autoComplete={registration ? 'new-password' : 'current-password'} required
-                            autoCapitalize="none" spellCheck={false} placeholder="Enter your password"
-                            readOnly={form.isSubmitting} onChange={handleChange}
-                            aria-invalid={!!passwordError}
-                            aria-describedby={[registration && 'password-requirements', passwordError && 'password-error'].filter(Boolean).join(' ') || undefined}
-                        />
-                        <button type="button" className="auth-password-toggle" aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(value => !value)}>
-                            {showPassword ? <LuEyeOff aria-hidden="true" /> : <LuEye aria-hidden="true" />}
-                        </button>
-                    </div>
-                    {registration && (
-                        <ul id="password-requirements" className="auth-password-requirements" aria-label="Password requirements">
-                            {passwordRequirements.map(requirement => {
-                                const met = !!form.values.password && requirement.check(form.values);
-                                return (
-                                    <li key={requirement.label} data-met={met}>
-                                        {met ? <LuCircleCheck aria-hidden="true" /> : <LuCircle aria-hidden="true" />}
-                                        <span><span className="sr-only">{met ? 'Met: ' : 'Not met: '}</span>{requirement.label}</span>
-                                    </li>
-                                );
-                            })}
-                        </ul>
-                    )}
-                    {passwordError && <p id="password-error" role="alert" className="auth-field-error">{passwordError}</p>}
-                </div>
+                <PasswordField
+                    label="Password"
+                    input={{
+                        ...form.getFieldProps('password'),
+                        id: 'password', ref: passwordInput,
+                        autoComplete: registration ? 'new-password' : 'current-password',
+                        placeholder: 'Enter your password', readOnly: form.isSubmitting, onChange: handleChange,
+                    }}
+                    error={passwordError}
+                    checklist={registration ? form.values : undefined}
+                    action={!registration && <Link to="/forgot-password" state={{ email: form.values.email }}>Forgot password?</Link>}
+                />
                 {typeof form.status === 'string' && (
                     <div className="auth-submit-error" role="alert">
                         <LuCircleAlert aria-hidden="true" />

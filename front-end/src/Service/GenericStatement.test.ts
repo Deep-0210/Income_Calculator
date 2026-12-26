@@ -1,0 +1,133 @@
+import { expect, test } from 'vitest';
+import { PositionedText } from '../Components/Types/StatementImport';
+import { parseGenericStatement } from './StatementParsers/GenericStatement';
+import { prepareStatement } from './StatementParsers';
+
+const starts = [25, 120, 220, 340, 430, 520];
+function line(page: number, y: number, cells: string[], offset = 0): PositionedText[] {
+    return cells.flatMap((text, index) => text ? [{
+        text, page, y, x: starts[index] + offset, width: text.length * 4.5, height: 10,
+    }] : []);
+}
+
+test('detects a header from an unfamiliar bank and uses transaction dates across shifted repeated headers', () => {
+    const labels = ['Posting Date', 'Value Date', 'Payment Details', 'Money Out', 'Money In', 'Available Balance'];
+    const prepared = prepareStatement([
+        [
+            ...line(1, 745, ['Example Bank statement INR']),
+            ...line(1, 690, labels),
+            ...line(1, 661, ['30/01/2026', '31/01/2026', 'Transfer received', '', '200.00', '1,200.00']),
+            ...line(1, 648, ['', '', 'Invoice 204']),
+            ...line(1, 631, ['31/01/2026', '01/02/2026', 'Card payment', '55.50', '', '1,144.50']),
+        ],
+        [
+            ...line(2, 690, labels, 14),
+            ...line(2, 660, ['01/02/2026', '02/02/2026', 'Refund', '', '5.50', '1,150.00'], 14),
+        ],
+    ]);
+    expect(prepared.statement).toMatchObject({
+        parserId: 'generic-text-statement', reconciled: true, statementFrom: '2026-01-30', statementTo: '2026-02-01',
+    });
+    expect(prepared.statement?.rows).toEqual([
+        { sourceRowId: 'p1-r3', amountDate: '2026-01-30', description: 'Transfer received Invoice 204', amount: 200, amountType: 'Credit' },
+        { sourceRowId: 'p1-r5', amountDate: '2026-01-31', description: 'Card payment', amount: 55.5, amountType: 'Debit' },
+        { sourceRowId: 'p2-r2', amountDate: '2026-02-01', description: 'Refund', amount: 5.5, amountType: 'Credit' },
+    ]);
+});
+
+test('recognizes signed amounts and lettered dates without assuming a bank or an amount direction', () => {
+    const { statement } = prepareStatement([[
+        ...line(1, 700, ['Date', 'Memo', 'Amount (INR)', 'Balance']),
+        ...line(1, 680, ['14 Jan 2026', 'Deposit', '+500.00', '1,500.00']),
+        ...line(1, 660, ['Jan 15, 2026', 'Fee', '(45.50)', '1,454.50']),
+        ...line(1, 640, ['16-Jan-26', 'Transfer', '50.00 (Cr)', '1,504.50']),
+    ]]);
+    expect(statement?.rows.map(row => [row.amountDate, row.amountType, row.amount])).toEqual([
+        ['2026-01-14', 'Credit', 500], ['2026-01-15', 'Debit', 45.5], ['2026-01-16', 'Credit', 50],
+    ]);
+    expect(statement?.reconciled).toBe(true);
+});
+
+test('uses a debit or credit indicator with a single unsigned amount', () => {
+    const { statement } = prepareStatement([[
+        ...line(1, 700, ['Txn Date', 'Description', 'Transaction Amount', 'Dr/Cr', 'Balance']),
+        ...line(1, 680, ['2026-01-02', 'Payment', '25.00', 'DR', '975.00']),
+        ...line(1, 660, ['2026-01-03', 'Deposit', '45.00', 'CR', '1,020.00']),
+    ]]);
+    expect(statement?.rows.map(row => [row.amountType, row.amount])).toEqual([['Debit', 25], ['Credit', 45]]);
+    expect(statement?.reconciled).toBe(true);
+});
+
+test('combines wrapped column headings and reads a newer-to-older transaction table', () => {
+    const { statement } = prepareStatement([[
+        ...line(1, 704, ['Transaction', 'Payment', 'Debit', 'Credit', 'Running']),
+        ...line(1, 694, ['Date', 'Details', 'Amount', 'Amount', 'Balance']),
+        ...line(1, 680, ['2026-01-03', 'Refund', '', '15.00', '1,005.00']),
+        ...line(1, 660, ['2026-01-02', 'Charge', '10.00', '', '990.00']),
+    ]]);
+    expect(statement?.rows.map(row => [row.amountType, row.amount])).toEqual([['Credit', 15], ['Debit', 10]]);
+    expect(statement?.reconciled).toBe(true);
+});
+
+test('offers numbered columns when a text table has no header', () => {
+    const { statement, draft } = prepareStatement([[
+        ...line(1, 680, ['2026-01-02', 'Transfer', '', '15.00(Cr)', '1,005.00']),
+        ...line(1, 660, ['2026-01-03', 'Charge', '10.00(Dr)', '', '995.00']),
+    ]]);
+    expect(statement).toBeUndefined();
+    expect(draft?.layouts[0].columns).toHaveLength(5);
+    const mapped = parseGenericStatement(draft!, 0, {
+        date: 0, description: 1, debit: 2, credit: 3, balance: 4, mode: 'separate', dateOrder: 'as-written',
+    });
+    expect(mapped.rows.map(row => row.amount)).toEqual([15, 10]);
+    expect(mapped.reconciled).toBe(true);
+});
+
+test('requires a manual date order when slash dates are ambiguous and keeps source IDs stable when remapped', () => {
+    const prepared = prepareStatement([[
+        ...line(1, 700, ['Date', 'Particulars', 'Debit', 'Credit', 'Balance']),
+        ...line(1, 680, ['02/03/2026', 'Payment', '50.00', '', '950.00']),
+        ...line(1, 660, ['02/04/2026', 'Refund', '', '5.00', '955.00']),
+    ]]);
+    expect(prepared.statement).toBeUndefined();
+    const draft = prepared.draft!;
+    const mapping = draft.layouts[0].mapping;
+    const monthFirst = parseGenericStatement(draft, 0, { ...mapping, dateOrder: 'month-first' });
+    const dayFirst = parseGenericStatement(draft, 0, { ...mapping, dateOrder: 'day-first' });
+    expect(monthFirst.rows.map(row => row.amountDate)).toEqual(['2026-02-03', '2026-02-04']);
+    expect(dayFirst.rows.map(row => row.amountDate)).toEqual(['2026-03-02', '2026-04-02']);
+    expect(monthFirst.rows.map(row => row.sourceRowId)).toEqual(dayFirst.rows.map(row => row.sourceRowId));
+});
+
+test('lets users map unfamiliar header labels without guessing which column is a credit', () => {
+    const { statement, draft } = prepareStatement([[
+        ...line(1, 730, ['Currency: INR']),
+        ...line(1, 700, ['Booked', 'Transfer Text', 'Movement', 'Returned', 'Total']),
+        ...line(1, 680, ['23/02/2026', 'Customer payment', '', '800.00', '1,800.00']),
+        ...line(1, 660, ['24/02/2026', 'Service fee', '40.00', '', '1,760.00']),
+    ]]);
+    expect(statement).toBeUndefined();
+    const mapped = parseGenericStatement(draft!, 0, {
+        date: 0, description: 1, debit: 2, credit: 3, balance: 4, mode: 'separate', dateOrder: 'day-first',
+    });
+    expect(mapped.rows.map(row => row.amountType)).toEqual(['Credit', 'Debit']);
+    expect(mapped.reconciled).toBe(true);
+});
+
+test('keeps contradictory amounts out of automatic selection and blocks known foreign currencies', () => {
+    const rows = [
+        ...line(1, 700, ['Date', 'Description', 'Debit', 'Credit']),
+        ...line(1, 680, ['23/02/2026', 'Conflicting', '20.00', '10.00']),
+        ...line(1, 660, ['24/02/2026', 'Deposit', '', '5.00']),
+    ];
+    const { statement, draft } = prepareStatement([rows]);
+    expect(statement).toBeUndefined();
+    const mapped = parseGenericStatement(draft!, 0, draft!.layouts[0].mapping);
+    expect(mapped.rows.map(row => row.amount)).toEqual([0, 5]);
+    expect(mapped.reconciled).toBe(false);
+    expect(mapped.issues[0].message).toMatch(/amount direction/);
+    expect(() => prepareStatement([[
+        ...line(1, 700, ['Date', 'Description', 'Debit (USD)', 'Credit (USD)']),
+        ...line(1, 680, ['23/02/2026', 'Payment', '20.00']),
+    ]])).toThrow('Only INR');
+});

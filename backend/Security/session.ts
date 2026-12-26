@@ -14,6 +14,10 @@ const cookieOptions: CookieOptions = {
 const tokenOptions = { issuer: 'income-calculator', audience: 'income-calculator-web' };
 const objectIdPattern = /^[a-f0-9]{24}$/i;
 
+export function sessionVersionFilter(version: number, field = 'sessionVersion') {
+	return version === 0 ? { $or: [{ [field]: 0 }, { [field]: { $exists: false } }] } : { [field]: version };
+}
+
 export function getSession(req: Request): { userId: string; sessionId: string } | undefined {
 	const token: unknown = req.cookies?.[sessionCookie];
 	if (typeof token !== 'string') return undefined;

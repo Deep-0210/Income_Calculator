@@ -85,3 +85,12 @@ export function emailChangeOtpEmail(otp: string, lifetimeMinutes: number, destin
         footer: 'If you did not request this email change, leave this code unused.',
     });
 }
+
+export function passwordResetOtpEmail(otp: string, lifetimeMinutes: number) {
+    return verificationCodeEmail(otp, lifetimeMinutes, {
+        title: 'Reset your password',
+        introduction: 'Enter this six-digit code on the Income Calculator password reset page to choose a new password.',
+        preheader: 'Use your password reset code to recover your Income Calculator account.',
+        footer: 'If you did not request a password reset, you can safely ignore this email.',
+    });
+}

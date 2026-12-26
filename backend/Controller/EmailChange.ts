@@ -3,7 +3,7 @@ import { emailChangeModel } from '../Models/EmailChange';
 import { emailCollation, userRegisterModel } from '../Models/UserRegister';
 import { canSendOtp, generateOtp, generateRegistrationToken, hashOtp, hashRegistrationToken, matchesOtp, OTP_LIFETIME_MS, OTP_MAX_ATTEMPTS, OTP_RESEND_MS, sendEmailChangeCode } from '../Security/otp';
 import { verifyPassword } from '../Security/password';
-import { setSession } from '../Security/session';
+import { sessionVersionFilter, setSession } from '../Security/session';
 import { validateEmailChange, validateEmailChangeVerification } from '../Validation/SignUpValidation';
 
 const invalidCode = 'Invalid or expired verification codes. Check both codes or request new ones.';
@@ -116,8 +116,8 @@ export async function confirmEmailChange(req: Request, res: Response): Promise<v
     let updated;
     try {
         updated = await userRegisterModel.findOneAndUpdate(
-            { _id: challenge.user, email: challenge.currentEmail },
-            { $set: { name: challenge.name, email: challenge.newEmail }, $inc: { sessionVersion: 1 } },
+            { _id: challenge.user, email: challenge.currentEmail, ...sessionVersionFilter(res.locals.sessionVersion) },
+            { $set: { name: challenge.name, email: challenge.newEmail }, $unset: { passwordReset: '' }, $inc: { sessionVersion: 1 } },
             { returnDocument: 'after', runValidators: true },
         ).select('name email sessionVersion');
     } catch (error) {
