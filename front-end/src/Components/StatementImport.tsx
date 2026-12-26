@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { LuArrowLeft, LuFileUp, LuHistory } from 'react-icons/lu';
 import { ApiError, apiRequest, errorMessage } from '../Service/Service';
@@ -78,6 +78,7 @@ export default function StatementImport(props: DashboardSessionProps) {
     const pickerRef = useRef<HTMLInputElement>(null);
     const passwordRef = useRef<HTMLInputElement>(null);
     const extractionRef = useRef<AbortController>();
+    const redactRef = useRef<(text: string) => string>(text => text);
     const mountedRef = useRef(false);
     const checkingActiveRef = useRef(true);
 
@@ -100,6 +101,8 @@ export default function StatementImport(props: DashboardSessionProps) {
         statementFrom: statement.statementFrom,
         statementTo: statement.statementTo,
     } : null, [bankId, bankCurrency, statement]);
+
+    const redactStatementText = useCallback((text: string) => redactRef.current(text), []);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -267,6 +270,7 @@ export default function StatementImport(props: DashboardSessionProps) {
             const pdf = await import('../Service/PdfStatement');
             try {
                 const { extraction, session } = await pdf.readPdfStatement(file, password, controller.signal, setProgress, bankCurrency);
+                redactRef.current = session?.redact ? text => session.redact(text) : text => text;
                 await session?.close();
                 if (controller.signal.aborted) return;
 
@@ -487,6 +491,7 @@ export default function StatementImport(props: DashboardSessionProps) {
                             bankName={savedBank?.name ?? 'Saved bank'}
                             refresh={refresh}
                             locked={busy || Boolean(attempt)}
+                            redact={redactStatementText}
                             onBack={() => confirmNavigation(() => {})}
                             onConfirm={(rows: ConfirmedRow[]) => void sendConfirmation({ ...envelope, requestId: crypto.randomUUID(), rows })}
                         />

@@ -221,3 +221,68 @@ test('does not let part of the statement save if possible duplicates require rev
     expect(screen.queryByRole('button', { name: /^Import \d transaction/ })).not.toBeInTheDocument();
     expect(posted).not.toHaveBeenCalled();
 });
+
+test('accepts, dismisses, undoes, and batch-applies smart description suggestions while preserving row identity', async () => {
+    activePages = [[
+        ...line(745, ['Currency: INR']),
+        ...line(700, ['Date', 'Description', 'Debit', 'Credit', 'Balance']),
+        ...line(675, ['2026-04-15', 'UPIAB/718428569066/CR/PATEL AB /HDFC/abhishek.ap291', '', '500.00', '1,500.00']),
+        ...line(650, ['2026-04-16', 'ACH DIRECT DEPOSIT - ACME PAYROLL', '', '1,000.00', '2,500.00']),
+        ...line(625, ['2026-04-17', 'SEPA DIRECT DEBIT / HETZNER ONLINE GMBH / CLOUD HOSTING', '100.00', '', '2,400.00']),
+        ...line(600, ['2026-04-18', 'NEFT/CR/HDFC0001234/ALREADY IMPORTED CO', '', '200.00', '2,600.00']),
+        ...line(575, ['2026-04-19', 'Fuel purchase', '50.00', '', '2,550.00']),
+    ]];
+
+    const { posted, previewed } = await upload(['ready', 'ready', 'ready', 'already_imported', 'ready']);
+    await screen.findByRole('button', { name: 'Import 4 transactions' });
+    expect(previewed).toHaveBeenCalledTimes(1);
+
+    const originalRows = previewed.mock.calls[0][0];
+    const upiOriginal = originalRows[0];
+
+    // Already-imported rows must not show suggestions; clean description rows have none; remaining 3 do
+    const preview = screen.getByRole('table', { name: 'Parsed transactions' });
+    const importedRow = within(preview).getByRole('row', { name: /ALREADY IMPORTED CO/ });
+    expect(within(importedRow).queryByText(/Suggested:/)).not.toBeInTheDocument();
+    const fuelRow = within(preview).getByRole('row', { name: /Fuel purchase/ });
+    expect(within(fuelRow).queryByText(/Suggested:/)).not.toBeInTheDocument();
+
+    // 3 pending editable suggestions -> toolbar button counts 3
+    expect(screen.getByRole('button', { name: 'Apply all suggestions (3)' })).toBeVisible();
+
+    // Dismiss one suggestion -> count drops to 2
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggested description on 2026-04-17' }));
+    expect(screen.queryByText(/Paid to Hetzner Online GMBH/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Apply all suggestions (2)' })).toBeVisible();
+
+    // Accept one suggestion via Use -> updates row, preserves identity, triggers debounced preview re-check, and shows Undo
+    fireEvent.click(screen.getByRole('button', { name: /Use suggested description "Received from Abhishek Patel"/ }));
+    expect(within(preview).getByText('Received from Abhishek Patel')).toBeVisible();
+    await waitFor(() => expect(previewed).toHaveBeenCalledTimes(2));
+    expect(previewed.mock.calls[1][0][0]).toEqual({
+        ...upiOriginal,
+        description: 'Received from Abhishek Patel',
+    });
+
+    // Undo restores the original narration and re-triggers preview
+    fireEvent.click(screen.getByRole('button', { name: 'Undo suggested description on 2026-04-15' }));
+    expect(within(preview).getByText('UPIAB/718428569066/CR/PATEL AB /HDFC/abhishek.ap291')).toBeVisible();
+    await waitFor(() => expect(previewed).toHaveBeenCalledTimes(3));
+    expect(previewed.mock.calls[2][0][0]).toEqual(upiOriginal);
+
+    // Apply all remaining 2 suggestions cleanly in one batch
+    fireEvent.click(screen.getByRole('button', { name: 'Apply all suggestions (2)' }));
+    expect(screen.queryByRole('button', { name: /Apply all suggestions/ })).not.toBeInTheDocument();
+    expect(within(preview).getByText('Received from Abhishek Patel')).toBeVisible();
+    expect(within(preview).getByText('Received from Acme Payroll')).toBeVisible();
+    await waitFor(() => expect(previewed).toHaveBeenCalledTimes(4));
+
+    // Confirm import sends accepted suggestions while preserving sourceRowIds and keeping already_imported excluded
+    fireEvent.click(screen.getByRole('button', { name: 'Import 4 transactions' }));
+    await screen.findByRole('heading', { name: 'Import complete' });
+    expect(posted).toHaveBeenCalledTimes(1);
+    expect(posted.mock.calls[0][0]).toEqual(expect.arrayContaining([
+        expect.objectContaining({ sourceRowId: upiOriginal.sourceRowId, description: 'Received from Abhishek Patel', amountDate: '2026-04-15', amount: 500, amountType: 'Credit' }),
+        expect.objectContaining({ sourceRowId: originalRows[1].sourceRowId, description: 'Received from Acme Payroll' }),
+    ]));
+});

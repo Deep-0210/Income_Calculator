@@ -213,6 +213,71 @@
     gap: 8px 12px;
 }
 
+.import-preview-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+}
+
+.import-suggestion-apply-all {
+    min-height: 38px;
+    font-size: 0.875rem;
+}
+
+.import-preview-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    margin-top: 2px;
+}
+
+.import-suggestion {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    margin-top: 6px;
+    padding: 6px 10px;
+    border: 1px solid color-mix(in srgb, var(--app-accent) 28%, var(--app-divider));
+    border-radius: 8px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 0.82rem;
+    font-weight: 400;
+}
+
+.import-suggestion-label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--app-muted);
+}
+
+.import-suggestion-label q {
+    color: var(--app-text);
+    font-weight: 600;
+    quotes: '"' '"';
+}
+
+.import-suggestion-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+
+.import-suggestion-actions button,
+.import-suggestion-undo {
+    min-height: 28px;
+    font-size: 0.82rem;
+}
+
+.import-suggestion-dismiss {
+    color: var(--app-muted);
+}
+
 .import-preview-size {
     display: flex;
     align-items: center;
