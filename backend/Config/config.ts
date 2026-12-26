@@ -48,6 +48,7 @@ export const config = {
     jwtSecret,
     mongoUrl,
     production,
+    syncIndexesOnStartup: !production || process.env.SYNC_INDEXES_ON_STARTUP === 'true',
     port,
     frontendOrigins,
     sameSite: sameSite as 'lax' | 'strict' | 'none',

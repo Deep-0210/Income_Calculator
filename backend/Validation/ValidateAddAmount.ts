@@ -54,7 +54,7 @@ export const amountFields = {
             const parent = helpers.state.ancestors?.[0] as { currency?: CurrencyCode; bankId?: string | null } | undefined;
             const maxFactor = parent?.currency
                 ? 10 ** currencyExponent(parent.currency)
-                : parent?.bankId
+                : parent?.bankId || (parent?.bankId === undefined && helpers.prefs.context?.useExistingCurrency === true)
                     ? 1000
                     : 100;
             if (Math.round(value * maxFactor) / maxFactor !== value) return helpers.error('amount.precision');
@@ -69,7 +69,7 @@ export const amountFields = {
     amountDate: transactionDate.required(),
 };
 
-export const validateAmount = (data: unknown) => Joi.object<AmountInput>(amountFields)
+const amountSchema = Joi.object<AmountInput>(amountFields)
     .or('amount', 'amountMinor')
     .custom((value: AmountInput, helpers) => {
         if (value.amountMinor !== undefined && value.currency !== undefined) {
@@ -81,8 +81,10 @@ export const validateAmount = (data: unknown) => Joi.object<AmountInput>(amountF
         }
         return value;
     })
-    .required()
-    .validate(data);
+    .required();
+
+export const validateAmount = (data: unknown) => amountSchema.validate(data);
+export const validateAmountUpdate = (data: unknown) => amountSchema.validate(data, { context: { useExistingCurrency: true } });
 
 export const validateAmountId = (data: unknown) => objectId.required().validate(data);
 

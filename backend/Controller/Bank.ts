@@ -5,6 +5,7 @@ import { bankModel } from '../Models/Bank';
 import { bankStatementMappingModel } from '../Models/BankStatementMapping';
 import { statementImportModel } from '../Models/StatementImport';
 import { statementImportLockModel } from '../Models/StatementImportLock';
+import { userRegisterModel } from '../Models/UserRegister';
 import { DEFAULT_CURRENCY, normalizeCurrency } from '../Utils/currency';
 import { isDuplicateKeyError, parseInput } from '../Utils/http';
 import { validateAmountId } from '../Validation/ValidateAddAmount';
@@ -14,7 +15,8 @@ import { bankNameSchema, validateBank } from '../Validation/ValidateBank';
  * Links transaction `bankName` values created before the `bank` collection existed.
  * Scoped per user and safe to run concurrently.
  */
-export async function linkLegacyBanks(user: Types.ObjectId): Promise<void> {
+export async function linkLegacyBanks(user: Types.ObjectId, alreadyLinked: boolean): Promise<void> {
+    if (alreadyLinked) return;
     const legacyNames = await userAmountModel.distinct('bankName', {
         user,
         bankId: null,
@@ -40,19 +42,24 @@ export async function linkLegacyBanks(user: Types.ObjectId): Promise<void> {
             bank = await bankModel.findOne(filter);
         }
 
-        if (bank) {
-            await userAmountModel.updateMany(
-                { user, bankId: null, bankName: storedName },
-                { $set: { bankId: bank._id } },
-                { timestamps: false },
-            );
-        }
+        // Leave the migration pending if a concurrent request removed this bank.
+        if (!bank) return;
+        await userAmountModel.updateMany(
+            { user, bankId: null, bankName: storedName },
+            { $set: { bankId: bank._id } },
+            { timestamps: false },
+        );
     }
+    await userRegisterModel.updateOne(
+        { _id: user, legacyBanksLinked: { $ne: true } },
+        { $set: { legacyBanksLinked: true } },
+        { timestamps: false },
+    );
 }
 
 export async function listBanks(_req: Request, res: Response): Promise<void> {
     const user: Types.ObjectId = res.locals.userId;
-    await linkLegacyBanks(user);
+    await linkLegacyBanks(user, res.locals.legacyBanksLinked);
 
     const banks = await bankModel.find({ user }).select('name currency').sort({ nameKey: 1 }).lean();
     res.json(banks.map(bank => ({
@@ -67,7 +74,7 @@ export async function createBank(req: Request, res: Response): Promise<void> {
     if (!body) return;
 
     const user: Types.ObjectId = res.locals.userId;
-    await linkLegacyBanks(user);
+    await linkLegacyBanks(user, res.locals.legacyBanksLinked);
 
     try {
         const bank = await bankModel.create({
@@ -94,7 +101,7 @@ export async function updateBank(req: Request, res: Response): Promise<void> {
     if (!body) return;
 
     const user: Types.ObjectId = res.locals.userId;
-    await linkLegacyBanks(user);
+    await linkLegacyBanks(user, res.locals.legacyBanksLinked);
 
     const existing = await bankModel.findOne({ _id: id, user }).select('currency').lean();
     if (!existing) {
@@ -152,7 +159,7 @@ export async function deleteBank(req: Request, res: Response): Promise<void> {
     }
 
     const user: Types.ObjectId = res.locals.userId;
-    await linkLegacyBanks(user);
+    await linkLegacyBanks(user, res.locals.legacyBanksLinked);
 
     const activeImport = await statementImportLockModel.exists({
         user,

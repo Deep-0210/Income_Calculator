@@ -7,6 +7,7 @@ const userAmount = new mongoose.Schema({
     currency: { type: String, enum: SUPPORTED_CURRENCIES, default: DEFAULT_CURRENCY },
     amountMinor: { type: String, match: /^[1-9]\d{0,15}$/ },
     currencyBackfilled: { type: Boolean, select: false },
+    currencyBackfilledField: { type: String, enum: ['currency', 'amountMinor'], select: false },
     amountType: { type: String, required: true, enum: ['Debit', 'Credit'] },
     bankId: { type: Schema.Types.ObjectId, ref: 'bank', default: null },
     bankName: { type: String, trim: true, maxlength: 100, default: '' },

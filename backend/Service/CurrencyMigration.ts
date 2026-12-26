@@ -5,9 +5,10 @@ import { statementImportModel } from '../Models/StatementImport';
 import {
     CurrencyCode,
     DEFAULT_CURRENCY,
+    exactMinorUnits,
     fromMinorUnits,
     normalizeCurrency,
-    toMinorUnits,
+    sumMinorUnits,
     toMinorUnitString,
 } from '../Utils/currency';
 
@@ -38,13 +39,13 @@ export async function auditCurrencyTotals(userId?: Types.ObjectId): Promise<Curr
     ]);
 
     let amountsMissingFields = 0;
-    const totals = new Map<CurrencyCode, { credit: number; debit: number; count: number }>();
+    const totals = new Map<CurrencyCode, { credit: bigint; debit: bigint; count: number }>();
 
     for (const entry of allAmounts) {
         if (!entry.currency || !entry.amountMinor) amountsMissingFields++;
         const currency = normalizeCurrency(entry.currency);
-        const minor = entry.amountMinor ? Number(entry.amountMinor) : toMinorUnits(entry.amount, currency);
-        const bucket = totals.get(currency) ?? { credit: 0, debit: 0, count: 0 };
+        const minor = exactMinorUnits(entry.amount, entry.amountMinor, currency);
+        const bucket = totals.get(currency) ?? { credit: 0n, debit: 0n, count: 0 };
         bucket.count++;
         if (entry.amountType === 'Credit') bucket.credit += minor;
         else bucket.debit += minor;
@@ -54,9 +55,9 @@ export async function auditCurrencyTotals(userId?: Types.ObjectId): Promise<Curr
     const byCurrency: CurrencyTotalsAudit['byCurrency'] = {};
     for (const [currency, stats] of [...totals.entries()].sort(([a], [b]) => a.localeCompare(b))) {
         byCurrency[currency] = {
-            creditMinor: String(stats.credit),
-            debitMinor: String(stats.debit),
-            netMinor: String(stats.credit - stats.debit),
+            creditMinor: stats.credit.toString(),
+            debitMinor: stats.debit.toString(),
+            netMinor: (stats.credit - stats.debit).toString(),
             count: stats.count,
         };
     }
@@ -93,6 +94,8 @@ export async function migrateLegacyCurrencyData(options: MigrationOptions = {}):
     const defaultCurrency = options.defaultCurrency ?? DEFAULT_CURRENCY;
     const batchSize = Math.max(1, Math.min(1000, options.batchSize ?? 100));
     const userScope = options.userId ? { user: options.userId } : {};
+    const missingBankCurrency = { ...userScope, currency: null };
+    const missingAmountFields = { ...userScope, $or: [{ currency: null }, { amountMinor: null }] };
 
     let batchesProcessed = 0;
     let banksUpdated = 0;
@@ -106,16 +109,13 @@ export async function migrateLegacyCurrencyData(options: MigrationOptions = {}):
 
     // 1. Backfill banks missing currency
     while (!shouldStop()) {
-        const batch = await bankModel.find({
-            ...userScope,
-            $or: [{ currency: { $exists: false } }, { currency: null }],
-        }).select('_id').limit(batchSize).lean();
+        const batch = await bankModel.find(missingBankCurrency).select('_id').limit(batchSize).lean();
         if (!batch.length) break;
 
         batchesProcessed++;
         const ops = batch.map(doc => ({
             updateOne: {
-                filter: { _id: doc._id, $or: [{ currency: { $exists: false } }, { currency: null }] },
+                filter: { ...missingBankCurrency, _id: doc._id },
                 update: { $set: { currency: defaultCurrency, currencyBackfilled: true } },
             },
         }));
@@ -127,29 +127,24 @@ export async function migrateLegacyCurrencyData(options: MigrationOptions = {}):
 
     // 2. Backfill transactions missing currency or amountMinor
     while (!stoppedEarly && !shouldStop()) {
-        const batch = await userAmountModel.find({
-            ...userScope,
-            $or: [
-                { currency: { $exists: false } },
-                { currency: null },
-                { amountMinor: { $exists: false } },
-                { amountMinor: null },
-            ],
-        }).select('_id amount currency').limit(batchSize).lean();
+        const batch = await userAmountModel.find(missingAmountFields)
+            .select('_id amount currency amountMinor').limit(batchSize).lean();
         if (!batch.length) break;
 
         batchesProcessed++;
         const ops = batch.map(doc => {
             const currency = normalizeCurrency(doc.currency ?? defaultCurrency);
-            const amountMinor = toMinorUnitString(doc.amount, currency);
+            const amountMinor = doc.amountMinor ?? toMinorUnitString(doc.amount, currency);
+            const currencyBackfilledField = doc.currency ? 'amountMinor' : doc.amountMinor ? 'currency' : undefined;
             return {
                 updateOne: {
-                    filter: { _id: doc._id },
+                    filter: { ...userScope, _id: doc._id, amount: doc.amount, currency: doc.currency ?? null, amountMinor: doc.amountMinor ?? null },
                     update: {
                         $set: {
                             currency,
                             amountMinor,
-                            currencyBackfilled: !doc.currency || !doc.amount,
+                            currencyBackfilled: !doc.currency || !doc.amountMinor,
+                            currencyBackfilledField,
                         },
                     },
                 },
@@ -172,34 +167,28 @@ export async function migrateLegacyCurrencyData(options: MigrationOptions = {}):
         batchesProcessed++;
         const ops = batch.map(doc => {
             const currency = normalizeCurrency(doc.currency ?? defaultCurrency);
-            let incomeMinor = 0;
-            let expensesMinor = 0;
-            const rowResults = doc.rowResults.map(row => {
-                const amountMinor = row.amountMinor ?? toMinorUnitString(row.amount, currency);
-                if (row.status === 'inserted') {
-                    if (row.amountType === 'Credit') incomeMinor += Number(amountMinor);
-                    else expensesMinor += Number(amountMinor);
-                }
-                return { ...row, amountMinor };
-            });
+            const rowResults = doc.rowResults.map(row => ({
+                ...row, amountMinor: row.amountMinor ?? toMinorUnitString(row.amount, currency),
+            }));
+            const { credit, debit, net } = sumMinorUnits(rowResults.filter(row => row.status === 'inserted'), currency);
 
             return {
                 updateOne: {
-                    filter: { _id: doc._id },
+                    filter: { ...userScope, _id: doc._id, 'summaryMinor.incomeAddedMinor': { $exists: false } },
                     update: {
                         $set: {
                             currency,
                             rowResults,
                             summary: {
                                 ...doc.summary,
-                                incomeAdded: fromMinorUnits(incomeMinor, currency),
-                                expensesAdded: fromMinorUnits(expensesMinor, currency),
-                                netAdded: fromMinorUnits(incomeMinor - expensesMinor, currency),
+                                incomeAdded: fromMinorUnits(credit, currency),
+                                expensesAdded: fromMinorUnits(debit, currency),
+                                netAdded: fromMinorUnits(net, currency),
                             },
                             summaryMinor: {
-                                incomeAddedMinor: String(incomeMinor),
-                                expensesAddedMinor: String(expensesMinor),
-                                netAddedMinor: String(incomeMinor - expensesMinor),
+                                incomeAddedMinor: credit.toString(),
+                                expensesAddedMinor: debit.toString(),
+                                netAddedMinor: net.toString(),
                             },
                         },
                     },
@@ -212,8 +201,8 @@ export async function migrateLegacyCurrencyData(options: MigrationOptions = {}):
 
     const remaining = shouldStop()
         ? (
-            await bankModel.exists({ ...userScope, $or: [{ currency: { $exists: false } }, { currency: null }] })
-            || await userAmountModel.exists({ ...userScope, $or: [{ currency: { $exists: false } }, { amountMinor: { $exists: false } }] })
+            await bankModel.exists(missingBankCurrency)
+            || await userAmountModel.exists(missingAmountFields)
             || await statementImportModel.exists({ ...userScope, 'summaryMinor.incomeAddedMinor': { $exists: false } })
         )
         : null;
@@ -243,11 +232,17 @@ export async function rollbackCurrencyMigration(userId?: Types.ObjectId): Promis
             { $unset: { currency: '', currencyBackfilled: '' } },
             { timestamps: false },
         ),
-        userAmountModel.updateMany(
-            { ...userScope, currencyBackfilled: true },
-            { $unset: { currency: '', amountMinor: '', currencyBackfilled: '' } },
-            { timestamps: false },
-        ),
+        userAmountModel.bulkWrite([
+            // Old migration runs only recorded the boolean and rolled back both fields.
+            { updateMany: {
+                filter: { ...userScope, currencyBackfilled: true, currencyBackfilledField: null },
+                update: { $unset: { currency: '', amountMinor: '', currencyBackfilled: '', currencyBackfilledField: '' } },
+            } },
+            ...(['currency', 'amountMinor'] as const).map(field => ({ updateMany: {
+                filter: { ...userScope, currencyBackfilled: true, currencyBackfilledField: field },
+                update: { $unset: { [field]: '', currencyBackfilled: '', currencyBackfilledField: '' } },
+            } })),
+        ], { ordered: false, timestamps: false }),
     ]);
 
     return {

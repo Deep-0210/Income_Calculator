@@ -22,6 +22,8 @@ const { bankModel } = require('../dist/Models/Bank');
 const { userOtpModel } = require('../dist/Models/UserRegisterOtp');
 const { sessionModel } = require('../dist/Models/Session');
 const { rateLimitModel } = require('../dist/Models/RateLimit');
+const { statementImportLockModel } = require('../dist/Models/StatementImportLock');
+const { releaseImportLease } = require('../dist/Service/StatementImport/lease');
 const { hashOtp, hashRegistrationToken } = require('../dist/Security/otp');
 const { validateAmount, validatePagination } = require('../dist/Validation/ValidateAddAmount');
 const { validateBank } = require('../dist/Validation/ValidateBank');
@@ -72,6 +74,25 @@ before(async () => {
 after(async () => {
     mock.restoreAll();
     await new Promise(resolve => server.close(resolve));
+});
+
+test('import lease cleanup keeps the original failure and logs only the error name', async t => {
+    const lease = { _id: 'fixture-lock', token: 'fixture-token' };
+    const removal = t.mock.method(statementImportLockModel, 'deleteOne', async filter => {
+        assert.deepEqual(filter, lease);
+        throw new TypeError('Synthetic network error with details');
+    });
+    const warn = t.mock.method(console, 'warn', () => {});
+    const original = new Error('Original import failure');
+    await assert.rejects(async () => {
+        try {
+            throw original;
+        } finally {
+            await releaseImportLease(lease);
+        }
+    }, error => error === original);
+    assert.equal(removal.mock.callCount(), 1);
+    assert.deepEqual(warn.mock.calls[0].arguments, ['Statement import lease cleanup failed:', 'TypeError']);
 });
 
 test('validates amounts, dates, pagination and passwords', () => {

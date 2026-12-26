@@ -11,9 +11,9 @@ import {
 } from './StatementImport/lease';
 import { formatHistoryItem, formatJobResult, refreshJobStatus } from './StatementImport/presenter';
 import { analyzeRows, isPreviewStale, requireOwnedBank, splitAndValidateRows } from './StatementImport/preview';
-import { processImportJob, summarizeJob, summarizeJobMinor } from './StatementImport/processor';
+import { processImportJob, summarizeJob } from './StatementImport/processor';
 import { fromMinor, ImportError, isRetryableRow, PreviewRow, sha256Json, toMinor } from './StatementImport/types';
-import { CurrencyCode } from '../Utils/currency';
+import { CurrencyCode, sumMinorUnits } from '../Utils/currency';
 
 export { ImportError, PreviewRow };
 
@@ -24,6 +24,7 @@ function buildRequestDigest(envelope: ImportEnvelope, rows: StoredRow[]): string
             row.sourceRowId,
             row.amountDate,
             row.amountType,
+            // Keep the numeric per-row value for compatibility with existing request digests.
             row.amountMinor ? Number(row.amountMinor) : toMinor(row.amount, envelope.currency),
             row.description,
             row.reference ?? '',
@@ -65,9 +66,7 @@ export async function previewImport(user: Types.ObjectId, request: ImportRequest
     const byId = new Map([...analyzed, ...invalid].map(row => [row.sourceRowId, row]));
     const rows = request.rows.map(raw => byId.get((raw as ImportRow).sourceRowId)!);
 
-    const incomeMinor = valid.reduce((sum, row) => sum + (row.amountType === 'Credit' ? toMinor(row.amount, bank.currency) : 0), 0);
-    const expensesMinor = valid.reduce((sum, row) => sum + (row.amountType === 'Debit' ? toMinor(row.amount, bank.currency) : 0), 0);
-    const netMinor = incomeMinor - expensesMinor;
+    const { credit: incomeMinor, debit: expensesMinor, net: netMinor } = sumMinorUnits(valid, bank.currency);
 
     return {
         bankId: bank._id,
@@ -85,9 +84,9 @@ export async function previewImport(user: Types.ObjectId, request: ImportRequest
             net: fromMinor(netMinor, bank.currency),
         },
         summaryMinor: {
-            incomeMinor: String(incomeMinor),
-            expensesMinor: String(expensesMinor),
-            netMinor: String(netMinor),
+            incomeMinor: incomeMinor.toString(),
+            expensesMinor: expensesMinor.toString(),
+            netMinor: netMinor.toString(),
         },
     };
 }
@@ -159,8 +158,7 @@ export async function confirmImport(user: Types.ObjectId, request: ImportRequest
                 processingToken: lease.token,
                 rows,
                 rowResults,
-                summary: summarizeJob(rowResults, sortedDates[0], sortedDates[sortedDates.length - 1], bank.currency),
-                summaryMinor: summarizeJobMinor(rowResults, bank.currency),
+                ...summarizeJob(rowResults, sortedDates[0], sortedDates[sortedDates.length - 1], bank.currency),
             });
             job = created.toObject();
         } catch (error) {

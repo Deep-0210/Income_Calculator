@@ -17,6 +17,8 @@ function quantize(coordinate: number): number {
 /**
  * Derives a structural signature solely from sanitized column roles, presence of a header,
  * parser/schema versions, and bucketed normalized column positions.
+ * The signature deduplicates saved mappings. The importer compares all returned mappings
+ * using coordinate tolerance, including shifts that cross a signature bucket boundary.
  */
 export function computeMappingSignature(input: BankMappingInput): string {
     const canonical = {

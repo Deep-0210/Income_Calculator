@@ -53,9 +53,13 @@ export const toMinor = (amount: number, currency: CurrencyCode = DEFAULT_CURRENC
     toMinorUnits(amount, currency)
 );
 
-export const fromMinor = (minor: number | string, currency: CurrencyCode = DEFAULT_CURRENCY): number => (
+export const fromMinor = (minor: number | string | bigint, currency: CurrencyCode = DEFAULT_CURRENCY): number => (
     fromMinorUnits(minor, currency)
 );
+
+export function importErrorName(error: unknown): string {
+    return error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(error.name) ? error.name : 'UnknownError';
+}
 
 /** Converts rupees to integer paise to avoid floating-point rounding drift. */
 export const toPaise = (amount: number): number => toMinorUnits(amount, DEFAULT_CURRENCY);

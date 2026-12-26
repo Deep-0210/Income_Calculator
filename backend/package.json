@@ -9,7 +9,8 @@
     "dev": "tsc-watch --onSuccess \"node dist/index.js\"",
     "test": "npm run build && node --test test/*.test.cjs",
     "test:integration": "npm run build && node --test test/mongo.integration.cjs",
-    "migrate:currency": "npm run build && node dist/scripts/migrate-currency.js"
+    "migrate:currency": "npm run build && node dist/scripts/migrate-currency.js",
+    "db:sync-indexes": "npm run build && node dist/scripts/sync-indexes.js"
   },
   "license": "ISC",
   "dependencies": {

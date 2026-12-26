@@ -5,6 +5,7 @@ import { bankModel } from '../Models/Bank';
 import { amountFields, resolveBank } from '../Service/TransactionFields';
 import {
     CurrencyCode,
+    CURRENCY_EXPONENTS,
     DEFAULT_CURRENCY,
     fromMinorUnits,
     normalizeCurrency,
@@ -12,7 +13,7 @@ import {
     toMinorUnitString,
 } from '../Utils/currency';
 import { parseInput } from '../Utils/http';
-import { validateAmount, validateAmountId, validatePagination } from '../Validation/ValidateAddAmount';
+import { validateAmount, validateAmountId, validateAmountUpdate, validatePagination } from '../Validation/ValidateAddAmount';
 import { linkLegacyBanks } from './Bank';
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -59,40 +60,56 @@ function buildPeriodCriteria(params: { month?: number; year?: number; from?: str
 
 interface CurrencyAggBucket {
     _id: { currency: CurrencyCode; amountType: 'Debit' | 'Credit' };
-    totalMinor: number;
-    monthlyMinor: number;
+    totalMinor: string;
+    monthlyMinor: string;
 }
 
+const defaultMinorFactor = 10 ** CURRENCY_EXPONENTS[DEFAULT_CURRENCY];
+const legacyMinorFactor = {
+    $switch: {
+        branches: Object.entries(CURRENCY_EXPONENTS)
+            .filter(([, exponent]) => exponent !== CURRENCY_EXPONENTS[DEFAULT_CURRENCY])
+            .map(([currency, exponent]) => ({ case: { $eq: ['$currency', currency] }, then: 10 ** exponent })),
+        default: defaultMinorFactor,
+    },
+};
+
+// Keep aggregation sums exact in MongoDB and read them as strings before converting to BigInt.
 const minorUnitExpression = {
-    $cond: [
-        { $and: [{ $ne: ['$amountMinor', null] }, { $ne: [{ $type: '$amountMinor' }, 'missing'] }] },
-        { $toLong: '$amountMinor' },
-        { $toLong: { $round: [{ $multiply: [{ $toDouble: '$amount' }, 100] }, 0] } },
-    ],
+    $toDecimal: {
+        $ifNull: [
+            '$amountMinor',
+            { $toLong: { $round: [{ $multiply: ['$amount', legacyMinorFactor] }, 0] } },
+        ],
+    },
+};
+
+const serializeMinorTotals = {
+    $project: { totalMinor: { $toString: '$totalMinor' }, monthlyMinor: { $toString: '$monthlyMinor' } },
 };
 
 function groupByCurrency(rows: CurrencyAggBucket[]) {
     const byCurrency = new Map<CurrencyCode, {
-        periodCreditMinor: number;
-        periodDebitMinor: number;
-        totalCreditMinor: number;
-        totalDebitMinor: number;
+        periodCreditMinor: bigint;
+        periodDebitMinor: bigint;
+        totalCreditMinor: bigint;
+        totalDebitMinor: bigint;
     }>();
 
     for (const row of rows) {
         const currency = normalizeCurrency(row._id.currency);
         const bucket = byCurrency.get(currency) ?? {
-            periodCreditMinor: 0,
-            periodDebitMinor: 0,
-            totalCreditMinor: 0,
-            totalDebitMinor: 0,
+            periodCreditMinor: 0n,
+            periodDebitMinor: 0n,
+            totalCreditMinor: 0n,
+            totalDebitMinor: 0n,
         };
         if (row._id.amountType === 'Credit') {
-            bucket.totalCreditMinor += row.totalMinor;
-            bucket.periodCreditMinor += row.monthlyMinor;
+            bucket.totalCreditMinor += BigInt(row.totalMinor);
+            bucket.periodCreditMinor += BigInt(row.monthlyMinor);
         } else {
-            bucket.totalDebitMinor += row.totalMinor;
-            bucket.periodDebitMinor += row.monthlyMinor;
+            bucket.totalDebitMinor += BigInt(row.totalMinor);
+            bucket.periodDebitMinor += BigInt(row.monthlyMinor);
         }
         byCurrency.set(currency, bucket);
     }
@@ -104,12 +121,12 @@ function groupByCurrency(rows: CurrencyAggBucket[]) {
             const totalNetMinor = bucket.totalCreditMinor - bucket.totalDebitMinor;
             return {
                 currency,
-                periodCreditMinor: String(bucket.periodCreditMinor),
-                periodDebitMinor: String(bucket.periodDebitMinor),
-                periodNetMinor: String(periodNetMinor),
-                filteredTotalCreditMinor: String(bucket.totalCreditMinor),
-                filteredTotalDebitMinor: String(bucket.totalDebitMinor),
-                filteredNetMinor: String(totalNetMinor),
+                periodCreditMinor: bucket.periodCreditMinor.toString(),
+                periodDebitMinor: bucket.periodDebitMinor.toString(),
+                periodNetMinor: periodNetMinor.toString(),
+                filteredTotalCreditMinor: bucket.totalCreditMinor.toString(),
+                filteredTotalDebitMinor: bucket.totalDebitMinor.toString(),
+                filteredNetMinor: totalNetMinor.toString(),
                 periodCredit: fromMinorUnits(bucket.periodCreditMinor, currency),
                 periodDebit: fromMinorUnits(bucket.periodDebitMinor, currency),
                 periodNet: fromMinorUnits(periodNetMinor, currency),
@@ -161,7 +178,7 @@ export async function listTransactions(req: Request, res: Response): Promise<voi
     if (!query) return;
 
     const user: Types.ObjectId = res.locals.userId;
-    await linkLegacyBanks(user);
+    await linkLegacyBanks(user, res.locals.legacyBanksLinked);
 
     const bankSelection = await resolveBankFilter(query.bankId, user);
     if (!bankSelection.ok) {
@@ -202,6 +219,7 @@ export async function listTransactions(req: Request, res: Response): Promise<voi
                     monthlyMinor: { $sum: { $cond: [aggregateCondition, minorUnitExpression, 0] } },
                 },
             },
+            serializeMinorTotals,
         ]),
         userAmountModel.aggregate<CurrencyAggBucket>([
             { $match: { user } },
@@ -215,6 +233,7 @@ export async function listTransactions(req: Request, res: Response): Promise<voi
                     monthlyMinor: { $sum: minorUnitExpression },
                 },
             },
+            serializeMinorTotals,
         ]),
     ]);
 
@@ -285,10 +304,19 @@ export async function updateTransaction(req: Request, res: Response): Promise<vo
         return;
     }
 
-    const value = parseInput(validateAmount, req.body, res);
+    const value = parseInput(validateAmountUpdate, req.body, res);
     if (!value) return;
 
-    const resolvedBank = await resolveBank(value.bankId, res.locals.userId);
+    const scope = { _id: id, user: res.locals.userId };
+    const existing = value.bankId === undefined
+        ? await userAmountModel.findOne(scope).select('bankId currency').lean()
+        : undefined;
+    if (existing === null) {
+        res.status(404).json({ Message: 'Record not found.' });
+        return;
+    }
+
+    const resolvedBank = await resolveBank(value.bankId === undefined ? existing?.bankId?.toString() : value.bankId, scope.user);
     if (!resolvedBank) {
         res.status(400).json({ Message: 'Select a bank from your saved banks.' });
         return;
@@ -301,7 +329,7 @@ export async function updateTransaction(req: Request, res: Response): Promise<vo
         return;
     }
 
-    const currency: CurrencyCode = resolvedBank.bankCurrency ?? value.currency ?? DEFAULT_CURRENCY;
+    const currency = resolvedBank.bankCurrency ?? value.currency ?? existing?.currency ?? DEFAULT_CURRENCY;
 
     const amounts = resolveMajorAndMinorAmount({
         amount: value.amount,
@@ -314,17 +342,21 @@ export async function updateTransaction(req: Request, res: Response): Promise<vo
     }
 
     const result = await userAmountModel.updateOne(
-        { _id: id, user: res.locals.userId },
+        existing ? { ...scope, bankId: existing.bankId ?? null, currency: existing.currency ?? null } : scope,
         {
             $set: {
                 ...amountFields({ ...value, amount: amounts.amount, amountMinor: amounts.amountMinor }, currency),
-                ...resolvedBank.bankFields,
+                ...(value.bankId !== undefined && resolvedBank.bankFields),
             },
         },
         { runValidators: true },
     );
 
     if (result.matchedCount === 0) {
+        if (existing && await userAmountModel.exists(scope)) {
+            res.status(409).json({ Message: 'The record changed while it was being edited. Reload it and try again.' });
+            return;
+        }
         res.status(404).json({ Message: 'Record not found.' });
         return;
     }

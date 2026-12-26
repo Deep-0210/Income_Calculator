@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
 import { statementImportLockModel } from '../../Models/StatementImportLock';
 import { isDuplicateKeyError } from '../../Utils/http';
-import { BankScope, ImportError } from './types';
+import { BankScope, ImportError, importErrorName } from './types';
 
 const LEASE_DURATION_MS = 120_000;
 
@@ -66,7 +66,12 @@ export async function renewImportLease(lease: ImportLease): Promise<void> {
 }
 
 export async function releaseImportLease(lease: ImportLease): Promise<void> {
-    await statementImportLockModel.deleteOne(lease);
+    try {
+        await statementImportLockModel.deleteOne(lease);
+    } catch (error) {
+        // Expiration also releases the lease if MongoDB is unavailable during cleanup.
+        console.warn('Statement import lease cleanup failed:', importErrorName(error));
+    }
 }
 
 export async function isLeaseActive(

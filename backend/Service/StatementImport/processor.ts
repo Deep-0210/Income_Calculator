@@ -1,44 +1,36 @@
 import { userAmountModel } from '../../Models/Amount';
 import { ImportJob, ImportSummary, ImportSummaryMinor, RowResult, StoredRow, statementImportModel } from '../../Models/StatementImport';
-import { CurrencyCode, DEFAULT_CURRENCY, normalizeCurrency } from '../../Utils/currency';
+import { CurrencyCode, DEFAULT_CURRENCY, normalizeCurrency, sumMinorUnits } from '../../Utils/currency';
 import { amountFields } from '../TransactionFields';
 import { ImportLease, renewImportLease } from './lease';
 import { analyzeRows, findExactImportedRows, isPreviewStale } from './preview';
-import { fromMinor, IMPORT_CHUNK_SIZE, ImportError, isRetryableRow, toMinor } from './types';
+import { fromMinor, IMPORT_CHUNK_SIZE, ImportError, importErrorName, isRetryableRow } from './types';
 
 export function summarizeJob(
     results: RowResult[],
     from: string,
     to: string,
     currency: CurrencyCode = DEFAULT_CURRENCY,
-): ImportSummary {
+): { summary: ImportSummary; summaryMinor: ImportSummaryMinor } {
     const counts = { pending: 0, inserted: 0, already_imported: 0, failed: 0, needs_review: 0 };
-    let incomeMinor = 0;
-    let expensesMinor = 0;
-
-    for (const row of results) {
-        counts[row.status]++;
-        if (row.status === 'inserted') {
-            const minor = row.amountMinor ? Number(row.amountMinor) : toMinor(row.amount, currency);
-            if (row.amountType === 'Credit') incomeMinor += minor;
-            else expensesMinor += minor;
-        }
-    }
-
-    const netMinor = incomeMinor - expensesMinor;
+    for (const row of results) counts[row.status]++;
+    const summaryMinor = summarizeJobMinor(results, currency);
 
     return {
-        submitted: results.length,
-        inserted: counts.inserted,
-        pending: counts.pending,
-        alreadyImported: counts.already_imported,
-        failed: counts.failed,
-        needsReview: counts.needs_review,
-        incomeAdded: fromMinor(incomeMinor, currency),
-        expensesAdded: fromMinor(expensesMinor, currency),
-        netAdded: fromMinor(netMinor, currency),
-        from,
-        to,
+        summary: {
+            submitted: results.length,
+            inserted: counts.inserted,
+            pending: counts.pending,
+            alreadyImported: counts.already_imported,
+            failed: counts.failed,
+            needsReview: counts.needs_review,
+            incomeAdded: fromMinor(summaryMinor.incomeAddedMinor, currency),
+            expensesAdded: fromMinor(summaryMinor.expensesAddedMinor, currency),
+            netAdded: fromMinor(summaryMinor.netAddedMinor, currency),
+            from,
+            to,
+        },
+        summaryMinor,
     };
 }
 
@@ -46,21 +38,12 @@ export function summarizeJobMinor(
     results: RowResult[],
     currency: CurrencyCode = DEFAULT_CURRENCY,
 ): ImportSummaryMinor {
-    let incomeMinor = 0;
-    let expensesMinor = 0;
-
-    for (const row of results) {
-        if (row.status === 'inserted') {
-            const minor = row.amountMinor ? Number(row.amountMinor) : toMinor(row.amount, currency);
-            if (row.amountType === 'Credit') incomeMinor += minor;
-            else expensesMinor += minor;
-        }
-    }
+    const { credit, debit, net } = sumMinorUnits(results.filter(row => row.status === 'inserted'), currency);
 
     return {
-        incomeAddedMinor: String(incomeMinor),
-        expensesAddedMinor: String(expensesMinor),
-        netAddedMinor: String(incomeMinor - expensesMinor),
+        incomeAddedMinor: credit.toString(),
+        expensesAddedMinor: debit.toString(),
+        netAddedMinor: net.toString(),
     };
 }
 
@@ -93,10 +76,10 @@ export async function syncConfirmedRows(
 }
 
 async function persistJobProgress(job: ImportJob, lease: ImportLease, finalize = false): Promise<void> {
-    await renewImportLease(lease);
+    // Intermediate updates are fenced by the token. The lease was renewed just before the bulk write.
+    if (finalize) await renewImportLease(lease);
     const currency = normalizeCurrency(job.currency);
-    job.summary = summarizeJob(job.rowResults, job.summary.from, job.summary.to, currency);
-    job.summaryMinor = summarizeJobMinor(job.rowResults, currency);
+    Object.assign(job, summarizeJob(job.rowResults, job.summary.from, job.summary.to, currency));
 
     if (finalize) {
         const hasUnfinished = job.summary.pending || job.summary.failed || job.summary.needsReview;
@@ -197,8 +180,16 @@ export async function processImportJob(
         await renewImportLease(lease);
         try {
             await userAmountModel.bulkWrite(operations, { ordered: false, timestamps: false });
-        } catch {
+        } catch (error) {
             // A rejected or interrupted bulk write may still have persisted a subset of rows.
+            const mongoCode = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'number'
+                && Number.isSafeInteger(error.code) ? error.code : undefined;
+            console.warn('Statement import bulk write failed:', {
+                importId: job._id.toHexString(),
+                chunk: Math.floor(i / IMPORT_CHUNK_SIZE) + 1,
+                error: importErrorName(error),
+                ...(mongoCode !== undefined && { code: mongoCode }),
+            });
         }
 
         const missing = await syncConfirmedRows(job, chunk, resultsById);

@@ -87,7 +87,6 @@ export async function refreshJobStatus(job: JobView): Promise<JobView> {
     }
 
     const currency = normalizeCurrency(job.currency);
-    job.summary = summarizeJob(job.rowResults, job.summary.from, job.summary.to, currency);
-    job.summaryMinor = summarizeJobMinor(job.rowResults, currency);
+    Object.assign(job, summarizeJob(job.rowResults, job.summary.from, job.summary.to, currency));
     return job;
 }

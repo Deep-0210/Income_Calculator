@@ -49,9 +49,27 @@ export function toMinorUnitString(amount: number, currency: CurrencyCode = DEFAU
     return String(toMinorUnits(amount, currency));
 }
 
-export function fromMinorUnits(minor: number | string, currency: CurrencyCode = DEFAULT_CURRENCY): number {
+export function fromMinorUnits(minor: number | string | bigint, currency: CurrencyCode = DEFAULT_CURRENCY): number {
     const factor = 10 ** currencyExponent(currency);
     return Number(minor) / factor;
+}
+
+export function exactMinorUnits(amount: number, amountMinor: string | null | undefined, currency: CurrencyCode): bigint {
+    return BigInt(amountMinor || toMinorUnitString(amount, currency));
+}
+
+export function sumMinorUnits(
+    rows: readonly { amount: number; amountMinor?: string; amountType: 'Credit' | 'Debit' }[],
+    currency: CurrencyCode,
+) {
+    let credit = 0n;
+    let debit = 0n;
+    for (const row of rows) {
+        const minor = exactMinorUnits(row.amount, row.amountMinor, currency);
+        if (row.amountType === 'Credit') credit += minor;
+        else debit += minor;
+    }
+    return { credit, debit, net: credit - debit };
 }
 
 export function parseMinorUnitString(value: unknown, currency: CurrencyCode): {
@@ -83,7 +101,7 @@ export function resolveMajorAndMinorAmount(input: {
         if (parsed.error || parsed.minor === undefined || parsed.amount === undefined) {
             return { error: parsed.error };
         }
-        if (amount !== undefined && toMinorUnits(amount, currency) !== parsed.minor) {
+        if (amount !== undefined && (!hasValidCurrencyPrecision(amount, currency) || toMinorUnits(amount, currency) !== parsed.minor)) {
             return { error: 'Amount and minor-unit amount do not match.' };
         }
         return { amount: parsed.amount, amountMinor: parsed.amountMinor, minor: parsed.minor };

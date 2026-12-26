@@ -1,12 +1,13 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { execFile, spawn } = require('node:child_process');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
 const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
 const mongoose = require('mongoose');
 const bcrypt = require('bcrypt');
 
@@ -121,6 +122,14 @@ function cookieOf(response) {
     return header.split(';')[0];
 }
 
+// These fixtures exercise authenticated data routes. Login behavior is covered separately.
+async function sessionFor(user) {
+    const { setSession } = require('../dist/Security/session');
+    let cookie;
+    await setSession({ cookies: {} }, { cookie: (name, value) => { cookie = `${name}=${value}`; } }, user._id.toString(), user.sessionVersion);
+    return cookie;
+}
+
 async function waitFor(predicate) {
     const deadline = Date.now() + 3000;
     while (!predicate()) {
@@ -194,6 +203,15 @@ test('registration, login, user-isolated CRUD, totals, pagination and logout wit
     assert.equal(profile.status, 200);
     assert.deepEqual(await profile.json(), { name: 'Existing User', email: secondEmail });
     assert.deepEqual(await (await api('auth/session', 'GET', undefined, secondCookie)).json(), { name: 'Existing User', email: secondEmail });
+
+    const amount = { amount: 100.25, amountType: 'Credit', description: 'Salary', amountDate: '2026-01-01' };
+    assert.equal((await api('transactions', 'POST', amount, firstCookie)).status, 201);
+    // Seed the historical free-text record before the user's first bank-linking request.
+    const firstUser = await userRegisterModel.findOne({ email: firstEmail }).lean();
+    await userAmountModel.collection.updateOne(
+        { user: firstUser._id, description: 'Salary' },
+        { $set: { bankName: 'Axis' }, $unset: { bankId: '' } },
+    );
     const sbiResponse = await api('banks', 'POST', { name: 'SBI' }, firstCookie);
     assert.equal(sbiResponse.status, 201);
     const sbi = await sbiResponse.json();
@@ -206,12 +224,8 @@ test('registration, login, user-isolated CRUD, totals, pagination and logout wit
     const otherBank = await otherBankResponse.json();
     assert.notEqual(otherBank._id, sbi._id);
 
-    const amount = { amount: 100.25, amountType: 'Credit', description: 'Salary', amountDate: '2026-01-01' };
     assert.equal((await api('transactions', 'POST', { ...amount, bankName: 'SBI' }, firstCookie)).status, 400);
     assert.equal((await api('transactions', 'POST', { ...amount, bankId: otherBank._id }, firstCookie)).status, 400);
-    assert.equal((await api('transactions', 'POST', amount, firstCookie)).status, 201);
-    // Simulate a historical record with only its previous free-text bank name.
-    await userAmountModel.collection.updateOne({ description: 'Salary', amount: 100.25 }, { $set: { bankName: 'Axis' }, $unset: { bankId: '' } });
     const expense = { ...amount, amount: 12.5, amountType: 'Debit', description: 'Groceries [card]', amountDate: '2026-01-15', bankId: sbi._id };
     assert.equal((await api('transactions', 'POST', expense, firstCookie)).status, 201);
     assert.equal((await api('transactions', 'POST', { ...amount, amount: 999 }, secondCookie)).status, 201);
@@ -612,6 +626,7 @@ test('accepts recovered source rows and protects a saved line across manual and 
 });
 
 test('recovers a partially saved statement by retrying only unconfirmed rows', async () => {
+    const { statementImportLockModel } = require('../dist/Models/StatementImportLock');
     const email = 'batch-owner@example.com';
     const password = 'Q4!jx8Da';
     await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
@@ -623,7 +638,11 @@ test('recovers a partially saved statement by retrying only unconfirmed rows', a
     }));
     const request = { bankId: bank._id, statementHash: 'c'.repeat(64), requestId: crypto.randomUUID(), parserId: 'generic-text-statement', parserVersion: '1', currency: 'INR', rows };
     const bulk = userAmountModel.bulkWrite;
+    const renew = statementImportLockModel.updateOne;
+    const warn = console.warn;
+    const warnings = [];
     let calls = 0;
+    let renewals = 0;
     let releaseFirst;
     let signalFirst;
     const firstEntered = new Promise(resolve => { signalFirst = resolve; });
@@ -634,9 +653,14 @@ test('recovers a partially saved statement by retrying only unconfirmed rows', a
             signalFirst();
             await holdFirst;
         }
-        if (calls === 2) throw new Error('Synthetic second-chunk write failure');
+        if (calls === 2) throw Object.assign(new Error('Synthetic second-chunk write failure'), { code: 91 });
         return bulk.apply(this, args);
     };
+    statementImportLockModel.updateOne = function (...args) {
+        renewals++;
+        return renew.apply(this, args);
+    };
+    console.warn = (...args) => warnings.push(args);
     try {
         const running = api('transactions/imports', 'POST', request, cookie);
         try {
@@ -658,6 +682,10 @@ test('recovers a partially saved statement by retrying only unconfirmed rows', a
         assert.equal(partial.summary.expensesAdded, 1000);
         assert.equal(partial.summary.netAdded, 4000);
         assert.equal(partial.summary.failed, 2);
+        assert.equal(renewals, 4, 'one renewal for job creation, one per chunk, and one for final status');
+        assert.deepEqual(warnings, [['Statement import bulk write failed:', {
+            importId: partial.importId, chunk: 2, error: 'Error', code: 91,
+        }]]);
         const path = `transactions/imports/${partial.importId}`;
         const status = await (await api(path, 'GET', undefined, cookie)).json();
         assert.equal(status.rows.find(row => row.status === 'failed').input.description, 'Fixture row 101');
@@ -683,6 +711,8 @@ test('recovers a partially saved statement by retrying only unconfirmed rows', a
         assert.equal(calls, 3);
     } finally {
         userAmountModel.bulkWrite = bulk;
+        statementImportLockModel.updateOne = renew;
+        console.warn = warn;
     }
 });
 
@@ -820,6 +850,24 @@ test('enforces bank/transaction currency matching, multi-currency imports, and g
         amount: 20, currency: 'USD', amountType: 'Debit', amountDate: '2026-02-03', bankId: null, description: 'USD Card Charge',
     }, cookie)).status, 201);
 
+    const usdRowsBeforeEdit = await (await api('transactions?page=1&limit=10&period=all&currency=USD', 'GET', undefined, cookie)).json();
+    const usdDeposit = usdRowsBeforeEdit.UserAllDAta.find(row => row.bankId === usdBank._id);
+    const depositUpdate = { amount: 150.25, amountType: 'Credit', amountDate: '2026-02-02', description: 'Edited USD deposit' };
+    assert.equal((await api(`transactions/${usdDeposit._id}`, 'PUT', depositUpdate, cookie)).status, 200);
+    const mismatchedUpdate = await api(`transactions/${usdDeposit._id}`, 'PUT', { ...depositUpdate, currency: 'INR' }, cookie);
+    assert.equal(mismatchedUpdate.status, 400);
+    assert.match((await mismatchedUpdate.json()).Message, /match.*USD/);
+    const updatedUsd = await (await api(`transactions/${usdDeposit._id}`, 'GET', undefined, cookie)).json();
+    assert.deepEqual([updatedUsd.currency, updatedUsd.bankId, updatedUsd.amountMinor, updatedUsd.description],
+        ['USD', usdBank._id, '15025', 'Edited USD deposit']);
+
+    const unassigned = usdRowsBeforeEdit.UserAllDAta.find(row => !row.bankId);
+    assert.equal((await api(`transactions/${unassigned._id}`, 'PUT', {
+        amount: 20.01, amountType: 'Debit', amountDate: '2026-02-03', description: 'Edited USD card charge',
+    }, cookie)).status, 200);
+    const updatedUnassigned = await (await api(`transactions/${unassigned._id}`, 'GET', undefined, cookie)).json();
+    assert.deepEqual([updatedUnassigned.currency, updatedUnassigned.bankId, updatedUnassigned.amountMinor], ['USD', null, '2001']);
+
     // Changing bank currency after transactions exist is rejected.
     assert.equal((await api(`banks/${usdBank._id}`, 'PUT', { name: 'US Bank', currency: 'EUR' }, cookie)).status, 409);
 
@@ -857,7 +905,7 @@ test('enforces bank/transaction currency matching, multi-currency imports, and g
     assert.deepEqual(summaryRes.overallCurrencyTotals.map(entry => [entry.currency, entry.creditMinor, entry.debitMinor, entry.netMinor]), [
         ['INR', '1000000', '0', '1000000'],
         ['JPY', '0', '2500', '-2500'],
-        ['USD', '138456', '5456', '133000'],
+        ['USD', '138481', '5457', '133024'],
     ]);
 
     const usdOnly = await (await api('transactions?page=1&limit=10&period=all&currency=USD', 'GET', undefined, cookie)).json();
@@ -882,6 +930,7 @@ test('audits, resumes interrupted batch currency migrations, preserves historica
     const rows = [
         { sourceRowId: 'p1-r1', amountDate: '2026-01-02', description: 'Legacy credit', amountType: 'Credit', amount: 500.25 },
         { sourceRowId: 'p1-r2', amountDate: '2026-01-03', description: 'Legacy debit', amountType: 'Debit', amount: 100.25 },
+        { sourceRowId: 'p1-r3', amountDate: '2026-01-04', description: 'Legacy credit with minor units', amountType: 'Credit', amount: 1.24 },
     ];
     const hash = '9'.repeat(64);
     const confirm = await api('transactions/imports', 'POST', {
@@ -890,14 +939,18 @@ test('audits, resumes interrupted batch currency migrations, preserves historica
     }, cookie);
     assert.equal(confirm.status, 201);
 
-    // Strip currency/amountMinor fields to simulate pre-migration legacy MongoDB documents.
+    // Simulate an untouched legacy row and two partially migrated rows.
     await bankModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(bank._id) }, { $unset: { currency: '' } });
-    await userAmountModel.collection.updateMany({ user: user._id }, { $unset: { currency: '', amountMinor: '' } });
+    const partialRowFilter = { user: user._id, importSourceRowId: 'p1-r2' };
+    const minorOnlyFilter = { user: user._id, importSourceRowId: 'p1-r3' };
+    await userAmountModel.collection.updateOne({ user: user._id, importSourceRowId: 'p1-r1' }, { $unset: { currency: '', amountMinor: '' } });
+    await userAmountModel.collection.updateOne(partialRowFilter, { $unset: { amountMinor: '' } });
+    await userAmountModel.collection.updateOne(minorOnlyFilter, { $unset: { currency: '' } });
 
     const beforeAudit = await auditCurrencyTotals(user._id);
     assert.equal(beforeAudit.banksMissingCurrency, 1);
-    assert.equal(beforeAudit.amountsMissingFields, 2);
-    assert.equal(beforeAudit.byCurrency.INR.netMinor, '40000');
+    assert.equal(beforeAudit.amountsMissingFields, 3);
+    assert.equal(beforeAudit.byCurrency.INR.netMinor, '40124');
 
     // Simulate an interrupted migration stopping after 1 batch, then resume to completion.
     const firstPass = await migrateLegacyCurrencyData({ userId: user._id, batchSize: 1, stopAfterBatches: 1 });
@@ -906,6 +959,8 @@ test('audits, resumes interrupted batch currency migrations, preserves historica
 
     const resumed = await migrateLegacyCurrencyData({ userId: user._id, batchSize: 1 });
     assert.equal(resumed.completed, true);
+    const backfilled = await userAmountModel.collection.findOne(partialRowFilter);
+    assert.deepEqual([backfilled.currency, backfilled.amountMinor, backfilled.currencyBackfilled], ['INR', '10025', true]);
 
     const afterAudit = await auditCurrencyTotals(user._id);
     assert.equal(afterAudit.banksMissingCurrency, 0);
@@ -916,14 +971,123 @@ test('audits, resumes interrupted batch currency migrations, preserves historica
     const replay = await (await api('transactions/imports/preview', 'POST', {
         bankId: bank._id, statementHash: hash, parserId: 'hdfc-text', parserVersion: '1', currency: 'INR', rows,
     }, cookie)).json();
-    assert.equal(replay.summary.alreadyImported, 2);
+    assert.equal(replay.summary.alreadyImported, 3);
 
     // Rollback restores legacy schema state on backfilled docs while preserving totals on read.
     const rolledBack = await rollbackCurrencyMigration(user._id);
     assert.equal(rolledBack.banksRolledBack, 1);
-    assert.equal(rolledBack.amountsRolledBack, 2);
+    assert.equal(rolledBack.amountsRolledBack, 3);
+    const restored = await userAmountModel.collection.findOne(partialRowFilter);
+    assert.equal(restored.currency, 'INR');
+    assert.equal(restored.amountMinor, undefined);
+    assert.equal(restored.currencyBackfilled, undefined);
+    const minorOnly = await userAmountModel.collection.findOne(minorOnlyFilter);
+    assert.deepEqual([minorOnly.currency, minorOnly.amountMinor], [undefined, '124']);
     const rollbackAudit = await auditCurrencyTotals(user._id);
     assert.equal(rollbackAudit.banksMissingCurrency, 1);
-    assert.equal(rollbackAudit.amountsMissingFields, 2);
+    assert.equal(rollbackAudit.amountsMissingFields, 3);
     assert.deepEqual(rollbackAudit.byCurrency, beforeAudit.byCurrency);
+});
+
+test('links legacy bank names once for a user across transaction and bank requests', async () => {
+    const email = 'bank-backfill@example.com';
+    const password = 'X9!bR4qz';
+    const user = await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
+    const cookie = await sessionFor(user);
+    const entry = await userAmountModel.create({
+        user: user._id, amount: 20, amountType: 'Credit', bankName: 'Legacy Checking',
+        date: '2026-02-01', amountDateMonth: 2, amountDateYear: 2026,
+    });
+    const distinct = userAmountModel.distinct;
+    let lookups = 0;
+    userAmountModel.distinct = function (...args) {
+        lookups++;
+        return distinct.apply(this, args);
+    };
+    try {
+        const query = 'transactions?page=1&limit=10&period=all';
+        const listed = await (await api(query, 'GET', undefined, cookie)).json();
+        const rows = listed.UserAllDAta;
+        assert.equal(rows[0]._id, entry._id.toString());
+        assert.ok(rows[0].bankId);
+        const banks = await (await api('banks', 'GET', undefined, cookie)).json();
+        assert.deepEqual(banks, [{ _id: rows[0].bankId, name: 'Legacy Checking', currency: 'INR' }]);
+        assert.equal((await api(`banks/${banks[0]._id}`, 'PUT', { name: 'Renamed Checking' }, cookie)).status, 200);
+        assert.equal((await api(query, 'GET', undefined, cookie)).status, 200);
+        assert.equal(lookups, 1);
+        assert.equal((await userRegisterModel.collection.findOne({ _id: user._id })).legacyBanksLinked, true);
+    } finally {
+        userAmountModel.distinct = distinct;
+    }
+});
+
+test('keeps aggregate and audit totals exact beyond the safe integer range', async () => {
+    const email = 'exact-totals@example.com';
+    const password = 'X9!bR4qz';
+    const user = await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
+    const cookie = await sessionFor(user);
+    const bank = await (await api('banks', 'POST', { name: 'Kuwaiti Account', currency: 'KWD' }, cookie)).json();
+    const bankId = new mongoose.Types.ObjectId(bank._id);
+    const edit = { amount: 0.003, amountType: 'Debit', amountDate: '2026-04-02' };
+    assert.equal((await api('transactions', 'POST', { ...edit, bankId: bank._id }, cookie)).status, 201);
+    const smallDebit = await userAmountModel.findOne({ user: user._id }).lean();
+    assert.equal((await api(`transactions/${smallDebit._id}`, 'PUT', edit, cookie)).status, 200);
+
+    const count = 9_008;
+    const entry = {
+        user: user._id, bankId, currency: 'KWD', amountType: 'Credit',
+        date: '2026-04-01', amountDateMonth: 4, amountDateYear: 2026,
+    };
+    await userAmountModel.collection.insertMany([
+        ...Array.from({ length: count }, () => ({ ...entry, amount: 999_999_999.999, amountMinor: '999999999999' })),
+        { ...entry, amount: 0.001 },
+        { ...entry, amount: 0.002, amountMinor: '2', date: '2026-05-01', amountDateMonth: 5 },
+    ]);
+    const aprilCredit = BigInt(count) * 999_999_999_999n + 1n;
+    assert.ok(aprilCredit > BigInt(Number.MAX_SAFE_INTEGER));
+    const response = await api('transactions?page=1&limit=1&month=4&year=2026', 'GET', undefined, cookie);
+    assert.equal(response.status, 200);
+    const { currencySummaries: [filtered], overallCurrencyTotals: [overall] } = await response.json();
+    assert.deepEqual([filtered.periodCreditMinor, filtered.periodDebitMinor, filtered.periodNetMinor],
+        [aprilCredit.toString(), '3', (aprilCredit - 3n).toString()]);
+    assert.deepEqual([overall.creditMinor, overall.debitMinor, overall.netMinor],
+        [(aprilCredit + 2n).toString(), '3', (aprilCredit - 1n).toString()]);
+
+    const { auditCurrencyTotals } = require('../dist/Service/CurrencyMigration');
+    const audit = await auditCurrencyTotals(user._id);
+    assert.deepEqual(audit.byCurrency.KWD, {
+        creditMinor: overall.creditMinor, debitMinor: overall.debitMinor, netMinor: overall.netMinor, count: count + 3,
+    });
+});
+
+test('production startup delegates index creation to the deploy command', async () => {
+    const declaredName = 'import_bank_transaction_date';
+    const customName = 'fixture_external_description_index';
+    await userAmountModel.collection.createIndex({ description: 1 }, { name: customName });
+    await userAmountModel.collection.dropIndex(declaredName);
+    const execute = promisify(execFile);
+    const productionEnv = { ...process.env, NODE_ENV: 'production', SYNC_INDEXES_ON_STARTUP: 'false', FRONTEND_ORIGINS: 'https://example.test' };
+    await execute(process.execPath, ['-e', `
+        const mongoose = require('mongoose');
+        const { createApp } = require('./dist/index');
+        const server = createApp().listen(0, '127.0.0.1', async () => {
+            try {
+                const health = await fetch('http://127.0.0.1:' + server.address().port + '/health');
+                if (!health.ok) process.exitCode = 1;
+            } finally {
+                server.close(() => { void mongoose.disconnect(); });
+            }
+        });
+    `], { cwd: path.resolve(__dirname, '..'), env: productionEnv, timeout: 15_000 });
+    assert.ok(!(await userAmountModel.collection.indexes()).some(index => index.name === declaredName));
+    const { stdout } = await execute(process.execPath, [path.resolve(__dirname, '../dist/scripts/sync-indexes.js')], {
+        env: { ...productionEnv, JWT_ENCRYPT: '' }, timeout: 15_000,
+    });
+    assert.match(stdout, /Database indexes are ready/);
+    const amountIndexes = await userAmountModel.collection.indexes();
+    assert.ok(amountIndexes.some(index => index.name === declaredName));
+    assert.ok(amountIndexes.some(index => index.name === customName));
+    assert.ok(amountIndexes.some(index => index.unique && index.key.importKey));
+    const { statementImportLockModel } = require('../dist/Models/StatementImportLock');
+    assert.ok((await statementImportLockModel.collection.indexes()).some(index => index.expireAfterSeconds === 0));
 });
