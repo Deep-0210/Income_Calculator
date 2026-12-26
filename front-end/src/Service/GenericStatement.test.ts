@@ -48,6 +48,39 @@ test('recognizes signed amounts and lettered dates without assuming a bank or an
     expect(statement?.reconciled).toBe(true);
 });
 
+test('keeps a long split memo together and reads amounts aligned left of the debit heading', () => {
+    const { statement } = prepareStatement([[
+        ...line(1, 700, ['Date', 'Memo', '', 'Debit', 'Credit', 'Balance']),
+        ...line(1, 680, ['2026-01-02', 'Monthly service charge', '', '', '', '975.00']),
+        { page: 1, y: 680, x: 258, width: 28, height: 10, text: 'for Jan' },
+        { page: 1, y: 680, x: 304, width: 24, height: 10, text: '25.00' },
+        ...line(1, 660, ['2026-01-03', 'Refund', '', '', '45.00', '1,020.00']),
+    ]]);
+    expect(statement?.rows).toEqual([
+        expect.objectContaining({ description: 'Monthly service charge for Jan', amountType: 'Debit', amount: 25 }),
+        expect.objectContaining({ description: 'Refund', amountType: 'Credit', amount: 45 }),
+    ]);
+    expect(statement?.reconciled).toBe(true);
+});
+
+test.each([
+    ['14', 'Jan', '2026', '2026-01-14'],
+    ['Jan', '14,', '2026', '2026-01-14'],
+])('uses the physical anchor of split OCR dates starting with %s %s', (first, second, third, iso) => {
+    const position = { x: 440, y: 1350 };
+    const locator = 'p1-o1350-440';
+    const { statement } = prepareStatement([[
+        ...line(1, 700, ['Date', 'Description', 'Debit', 'Credit', 'Balance']),
+        ...line(1, 680, ['', 'Payout', '', '100.00', '1,100.00']),
+        { text: first, page: 1, y: 680, x: 25, width: 12, height: 10, source: 'ocr', confidence: 98, locator, position },
+        { text: second, page: 1, y: 680, x: 41, width: 15, height: 10, source: 'ocr', confidence: 98 },
+        { text: third, page: 1, y: 680, x: 59, width: 17, height: 10, source: 'ocr', confidence: 98 },
+        ...line(1, 650, ['2026-01-15', 'Fee', '10.00', '', '1,090.00']),
+    ]]);
+    expect(statement?.rows[0]).toMatchObject({ sourceRowId: locator, amountDate: iso, description: 'Payout' });
+    expect(statement?.evidence?.[locator]).toEqual({ position, runningPaise: 110_000 });
+});
+
 test('uses a debit or credit indicator with a single unsigned amount', () => {
     const { statement } = prepareStatement([[
         ...line(1, 700, ['Txn Date', 'Description', 'Transaction Amount', 'Dr/Cr', 'Balance']),

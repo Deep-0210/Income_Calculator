@@ -371,7 +371,9 @@ export async function readPdfStatement(
                     tableItems(area.page), area, contents[area.page - 1].rotation, details, previous, contents[area.page - 1].width,
                 ),
                 async retry(number, rotate, requestSignal, progress) {
-                    const page = await pdf.getPage(number);
+                    const pageSignal = AbortSignal.any([requestSignal, lifetime.signal, AbortSignal.timeout(timeoutMs)]);
+                    pageSignal.throwIfAborted();
+                    const page = await interruptible(pdf.getPage(number), pageSignal);
                     const content = contents[number - 1];
                     const rotation = rotate ? (content.rotation + 90) % 360 : content.rotation;
                     const width = page.getViewport({ scale: 1, rotation }).width;

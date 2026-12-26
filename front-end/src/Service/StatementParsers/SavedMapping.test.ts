@@ -171,3 +171,17 @@ test('rejects incompatible date order, swapped debit/credit reconciliation, fore
     ]], [600]);
     expect(matchSavedMappings(foreignDraft, [saved]).status).toBe('none');
 });
+
+test('distinguishes missing reconciliation evidence from a failed printed total', () => {
+    const page = [
+        ...line(1, 700, ['Date', 'Memo', 'Debit', 'Credit']),
+        ...line(1, 680, ['2026-01-01', 'Fee', '10.00', '']),
+        ...line(1, 660, ['2026-01-02', 'Deposit', '', '100.00']),
+    ];
+    const draft = inspectGenericStatement([page], [600]);
+    const saved = asSavedMapping('map-no-balance', draft, 0, draft.layouts[0].mapping);
+    expect(matchSavedMappings(draft, [saved]).status).toBe('matched');
+
+    const mismatched = inspectGenericStatement([[...page, ...line(1, 620, ['Total deposits: 90.00'])]], [600]);
+    expect(matchSavedMappings(mismatched, [saved]).status).toBe('none');
+});

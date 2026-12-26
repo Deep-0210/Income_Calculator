@@ -1,5 +1,6 @@
 import { PositionedText } from '../../Components/Types/StatementImport';
 import { CurrencyCode, currencyExponent, DEFAULT_CURRENCY } from '../../Utils/currency';
+import { statementPeriod } from './GenericStatementDates';
 
 export type Line = { y: number; items: PositionedText[] };
 export const datePattern = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})$/;
@@ -111,7 +112,8 @@ function currencyOf(lines: string[]): string | null {
         match => match[1].toUpperCase()));
     const explicit = currencies.find(Boolean);
     if (explicit) return explicit;
-    const context = lines.filter(line => /\b(?:statement|balance|amount|debit|credit|withdrawal|deposit|total\s+(?:withdrawals?|deposits?))\b/i.test(line)).join(' ');
+    const financialContext = /\b(?:statement|balance|amount|debits?|credits?|withdrawals?|deposits?|saldo|betrag|umsatz|solde|montant|importe|valor|ausgaben|einnahmen|soll|haben|kontostand|cargo|abono|debito|credito|saidas?|entradas?)\b/i;
+    const context = lines.filter(line => financialContext.test(line.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))).join(' ');
     // These symbols need the selected account or an explicit currency code to disambiguate them.
     return currencyMarkers(context).find(marker => marker !== '$' && marker !== '¥') ?? null;
 }
@@ -126,16 +128,8 @@ export function statementMetadata(lines: string[]) {
         pattern: new RegExp(number.split('').join('[\\s-]*'), 'g'), masked: `•••• ${number.slice(-4)}`,
     }));
     const redact = (text: string) => accountPatterns.reduce((value, account) => value.replace(account.pattern, account.masked), text);
-    let period: { statementFrom?: string; statementTo?: string } = {};
-    const range = lines.map(line => /\b(?:statement\s+period|period|statement\s+from)\s*[:=-]?\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s*(?:-|–|to)\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/i.exec(line)).find(Boolean);
-    if (range) {
-        const from = isoDate(range[1]);
-        const to = isoDate(range[2]);
-        if (from && to && from <= to) period = { statementFrom: from, statementTo: to };
-    }
-
     return {
         redact,
-        metadata: { ...period, detectedCurrency: currencyOf(lines), maskedAccountHint: accountNumbers[0]?.slice(-4) },
+        metadata: { ...statementPeriod(lines), detectedCurrency: currencyOf(lines), maskedAccountHint: accountNumbers[0]?.slice(-4) },
     };
 }

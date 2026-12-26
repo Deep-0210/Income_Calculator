@@ -185,7 +185,7 @@ function evaluateCandidate(
     // Reject if any dated row failed value/date/balance extraction or has a running-balance discrepancy.
     const hasBlockingOrFieldError = statement.issues.some(issue => (
         (!issue.reconciliation && !issue.pageReview && !issue.blocksRow)
-        || (issue.reconciliation && /differs from|does not match/i.test(issue.message))
+        || (issue.reconciliation && !issue.reconciliationUnavailable)
     ));
     if (hasBlockingOrFieldError) return undefined;
 

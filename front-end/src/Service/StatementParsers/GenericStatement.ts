@@ -2,7 +2,7 @@ import { ParsedStatement, StatementRow } from '../../Components/Types/StatementI
 import { CurrencyCode, DEFAULT_CURRENCY, fromMinorUnits } from '../../Utils/currency';
 import { reconcileReviewedRows, rowPage } from '../StatementReview';
 import { dateOrderEvidence, looksLikeDate, parseDate } from './GenericStatementDates';
-import { ColumnMapping, GenericStatementDraft, hasLayoutHeaderOnPage, readLayoutRows } from './GenericStatementLayout';
+import { columnAnchor, ColumnMapping, GenericStatementDraft, hasLayoutHeaderOnPage, readLayoutRows } from './GenericStatementLayout';
 import { currencyMarkerMatches, display, lineText, money, parseMoneyParts } from './StatementText';
 import { scanValueNeedsReview } from './ScanLayout';
 
@@ -142,7 +142,7 @@ export function parseGenericStatement(
         const amountDate = parseDate(statedDate, mapping.dateOrder!);
         const value = transactionValue(row.cells, mapping, targetCurrency);
         const running = money(cell(mapping.balance), 'balance', targetCurrency);
-        const dateToken = row.items.find(item => display(item.text) === statedDate);
+        const dateToken = columnAnchor(row.cellItems[mapping.date!] ?? []) ?? row.items.find(item => display(item.text) === statedDate);
         const sourceRowId = row.sourceRowId ?? dateToken?.locator ?? `p${row.page}-r${row.line}`;
         if (!amountDate || !value || (mapping.balance !== undefined && running === undefined)) {
             result.issues.push({

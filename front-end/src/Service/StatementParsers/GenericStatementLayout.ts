@@ -38,6 +38,7 @@ type LayoutRow = {
     page: number;
     line: number;
     cells: string[];
+    cellItems: PositionedText[][];
     items: PositionedText[];
     sourceRowId?: string;
     sourcePosition?: PagePosition;
@@ -84,22 +85,36 @@ const headerKey = (columns: LayoutColumn[]) => columns.map(column => column.labe
 const numeric = (value: string) => /\d/.test(parseMoneyParts(value)?.number ?? '');
 const rightEdge = (item: PositionedText) => item.x + item.width;
 const fallbackWidth = (lines: Line[]) => Math.max(595, ...lines.flatMap(line => line.items.map(item => rightEdge(item) + 25)));
+const descriptionEndRoles = new Set<ColumnRole | undefined>([...amountRoles, 'reference', 'direction']);
 
-export function readCells(line: Line, columns: LayoutColumn[]) {
-    const boundaries = columns.slice(1).map((column, index) => {
+function columnBoundaries(columns: LayoutColumn[]) {
+    return columns.slice(1).map((column, index) => {
         const previous = columns[index];
-        // Use column gaps when available, otherwise use the distance between the starts.
-        return (Math.min(previous.right, column.x) + column.x) / 2;
+        const midpoint = (Math.min(previous.right, column.x) + column.x) / 2;
+        const descriptionEnd = columnRole(previous.label) === 'description' && descriptionEndRoles.has(columnRole(column.label));
+        // Text can extend past a short description heading. Amounts keep their original alignment boundary.
+        return { midpoint, text: descriptionEnd ? Math.max(midpoint, column.x - 3) : midpoint };
     });
-    const cells: string[][] = columns.map(() => []);
+}
+
+function readCells(line: Line, boundaries: ReturnType<typeof columnBoundaries>) {
+    const cellItems: PositionedText[][] = Array.from({ length: boundaries.length + 1 }, () => []);
     for (const item of line.items) {
         const text = display(item.text);
-        const position = numeric(text) || looksLikeDate(text) ? item.x + Math.min(item.width / 2, 26) : item.x;
+        const value = numeric(text) || looksLikeDate(text);
+        const valueColumn = value || /^(?:[$€£¥₹+−–—()-]|DR|CR)$/i.test(text)
+            || (/^(?:[a-z]{2,3}\.?|[a-z]{1,2}\$)$/i.test(text) && currencyMarkers(text).length > 0);
+        const position = value ? item.x + Math.min(item.width / 2, 26) : item.x;
+        const boundary = valueColumn ? 'midpoint' : 'text';
         let column = 0;
-        while (column < boundaries.length && position >= boundaries[column]) column++;
-        cells[column].push(text);
+        while (column < boundaries.length && position >= boundaries[column][boundary]) column++;
+        cellItems[column].push(item);
     }
-    return cells.map(parts => display(parts.join(' ')));
+    return { cells: cellItems.map(items => display(items.map(item => item.text).join(' '))), cellItems };
+}
+
+export function columnAnchor(items: PositionedText[]) {
+    return items.find(item => item.locator) ?? items.find(item => item.position) ?? items[0];
 }
 
 export function readLayoutRows(draft: GenericStatementDraft, layoutIndex: number): LayoutRow[] {
@@ -114,10 +129,11 @@ export function readLayoutRows(draft: GenericStatementDraft, layoutIndex: number
             if (!matching && headers.some(header => isTransactionHeader(header.columns))) return [];
         }
         const columns = matching?.columns ?? layout.columns;
+        const boundaries = columnBoundaries(columns);
         return lines.flatMap((line, index) => {
             if (matching && index <= matching.bottom) return [];
             if (layout.header && page < layout.header.page) return [];
-            return [{ page: page + 1, line: index + 1, cells: readCells(line, columns), items: line.items }];
+            return [{ page: page + 1, line: index + 1, ...readCells(line, boundaries), items: line.items }];
         });
     });
 }
@@ -190,12 +206,16 @@ export function markedTableDraft(
     if (columns.length < 2 || columns.length > 14) {
         throw new Error('Choose a header with 2 to 14 readable columns, or use numbered columns from the selected rows.');
     }
+    const mapping = mappedColumns(columns);
+    const boundaries = columnBoundaries(columns);
     const prior = Object.entries(previous?.evidence ?? {}).filter(([id, evidence]) => (
         id.startsWith(`p${area.page}-`) && !id.includes('-m') && evidence.position
     ));
     const used = new Set<string>();
     const rows = body.map(line => {
-        const anchor = line.items.find(item => looksLikeDate(item.text)) ?? line.items[0];
+        const read = readCells(line, boundaries);
+        const date = mapping.date ?? read.cells.findIndex(looksLikeDate);
+        const anchor = columnAnchor(read.cellItems[date] ?? []) ?? line.items.find(item => looksLikeDate(item.text)) ?? line.items[0];
         const known = prior.find(([id, evidence]) => !used.has(id) && line.items.some(item => (
             item.position && sameSourceLine(item.position, evidence.position!, rotation)
         )));
@@ -207,11 +227,10 @@ export function markedTableDraft(
         if (used.has(sourceRowId)) throw new Error('Some lines overlap in the marked area. Select one table at a time or retry the page.');
         used.add(sourceRowId);
         return {
-            page: area.page, line: line.number, cells: readCells(line, columns), items: line.items,
+            page: area.page, line: line.number, ...read, items: line.items,
             sourceRowId, sourcePosition: known?.[1].position ?? point,
         };
     });
-    const mapping = mappedColumns(columns);
     dateOrderFor(mapping, columns, rows);
     const pages = Array.from({ length: area.page }, (_unused, index) => index === area.page - 1 ? body : []);
     return {
