@@ -1,4 +1,5 @@
 import { FormEvent, useState } from 'react';
+import DatePickerField from '../DatePickerField';
 import StatementImportDialog from '../StatementImportDialog';
 import { PreviewRow, StatementRow } from '../Types/StatementImport';
 
@@ -14,6 +15,7 @@ export function RowEditorDialog({
     onSave: (row: StatementRow) => void;
     onCancel: () => void;
 }) {
+    const [amountDate, setAmountDate] = useState(row.amountDate);
     const [error, setError] = useState('');
 
     function submit(event: FormEvent<HTMLFormElement>) {
@@ -24,6 +26,10 @@ export function RowEditorDialog({
         const description = String(data.get('description') ?? '').trim();
         const reference = String(data.get('reference') ?? '').trim();
 
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(amountDate)) {
+            setError('Enter a valid calendar date.');
+            return;
+        }
         if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(amountText) || amount < 0.01 || amount > 1_000_000_000) {
             setError('Enter a positive amount with up to two decimal places.');
             event.currentTarget.querySelector<HTMLInputElement>('#import-edit-amount')?.focus();
@@ -36,7 +42,7 @@ export function RowEditorDialog({
 
         onSave({
             ...row,
-            amountDate: String(data.get('date')),
+            amountDate,
             amount,
             description,
             reference: reference || undefined,
@@ -50,14 +56,13 @@ export function RowEditorDialog({
                 <div className="import-edit-grid">
                     <div className="dashboard-field">
                         <label htmlFor="import-edit-date">Date</label>
-                        <input
+                        <DatePickerField
                             id="import-edit-date"
                             name="date"
-                            className="dashboard-input"
-                            type="date"
-                            min="1900-01-01"
-                            max="9999-12-31"
-                            defaultValue={row.amountDate}
+                            minDate="1900-01-01"
+                            maxDate="9999-12-31"
+                            value={amountDate}
+                            onChange={setAmountDate}
                             required
                             autoFocus
                         />

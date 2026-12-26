@@ -235,7 +235,7 @@ test('applies bank, type, search and custom date filters to the transaction API 
         return json({ Message: 'Route not found' }, 404);
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(<App />);
+    const firstRender = render(<App />);
     await screen.findByText('No records for this month.');
     fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'range' } });
     fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-01-31' } });
@@ -253,10 +253,25 @@ test('applies bank, type, search and custom date filters to the transaction API 
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await screen.findByText('No transactions match these filters.');
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(`/api/v1/transactions?page=1&limit=10&from=2026-01-01&to=2026-01-31&bankId=${bank._id}&amountType=Debit&search=Groceries`), expect.objectContaining({ method: 'GET' }));
+    expect(window.location.search).toBe(`?from=2026-01-01&to=2026-01-31&bankId=${bank._id}&amountType=Debit&search=Groceries`);
+
+    // Simulate a full page reload and verify the same filters are restored from the URL.
+    firstRender.unmount();
+    render(<App />);
+    await screen.findByText('No transactions match these filters.');
+    expect(screen.getByLabelText('Period')).toHaveValue('range');
+    expect(screen.getByLabelText('From date')).toHaveValue('2026-01-01');
+    expect(screen.getByLabelText('To date')).toHaveValue('2026-01-31');
+    const reloadedBankFilter = screen.getByLabelText('Bank', { exact: true });
+    await waitFor(() => expect(reloadedBankFilter).toHaveValue(bank._id));
+    expect(screen.getByLabelText('Type', { exact: true })).toHaveValue('Debit');
+    expect(screen.getByLabelText('Search description')).toHaveValue('Groceries');
+
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     await screen.findByText('No records for this month.');
     expect(screen.getByLabelText('Period')).toHaveValue('month');
-    expect(bankFilter).toHaveValue('');
+    expect(reloadedBankFilter).toHaveValue('');
+    expect(window.location.search).toBe('');
 });
 
 test('allows an existing user to add a missing name and updates the displayed profile', async () => {

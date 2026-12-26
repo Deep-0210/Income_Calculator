@@ -8,6 +8,7 @@ import { todayLocalDate } from '../Utils/browser';
 import BankEditor from './BankEditor';
 import DashboardShell, { DashboardSessionProps } from './DashboardShell';
 import DataPrint from './DataPrint';
+import DatePickerField from './DatePickerField';
 import { AmountEntry, AmountFormValues, Bank, MessageResponse } from './Types/Type';
 
 const validationSchema = yup.object({
@@ -278,17 +279,22 @@ export default function UserMainPage(props: DashboardSessionProps) {
 
                         <div className="dashboard-field">
                             <label htmlFor="spentDate">Date</label>
-                            <input
+                            <DatePickerField
                                 id="spentDate"
-                                type="date"
-                                min="1900-01-01"
-                                max={todayLocalDate()}
+                                name="spentDate"
+                                minDate="1900-01-01"
+                                maxDate={todayLocalDate()}
                                 required
                                 readOnly={form.isSubmitting}
-                                className="dashboard-input"
-                                aria-invalid={!!dateError}
-                                aria-describedby={dateError ? 'date-error' : undefined}
-                                {...form.getFieldProps('spentDate')}
+                                ariaInvalid={!!dateError}
+                                ariaDescribedBy={dateError ? 'date-error' : undefined}
+                                value={form.values.spentDate}
+                                onChange={date => {
+                                    void form.setFieldValue('spentDate', date);
+                                }}
+                                onBlur={() => {
+                                    void form.setFieldTouched('spentDate', true);
+                                }}
                             />
                             {dateError && <p id="date-error" role="alert" className="dashboard-field-error">{dateError}</p>}
                         </div>

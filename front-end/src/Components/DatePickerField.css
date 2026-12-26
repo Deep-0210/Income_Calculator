@@ -1,0 +1,161 @@
+.app-datepicker-wrap {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+}
+
+.app-datepicker-wrap .react-datepicker-wrapper {
+    display: block;
+    width: 100%;
+}
+
+.app-datepicker-wrap .react-datepicker__input-container {
+    display: block;
+    width: 100%;
+}
+
+.app-datepicker-input {
+    padding-right: 38px;
+    font-variant-numeric: tabular-nums;
+}
+
+.app-datepicker-icon {
+    position: absolute;
+    right: 12px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 17px;
+    height: 17px;
+    color: var(--app-icon);
+    pointer-events: none;
+}
+
+.app-datepicker-popper {
+    z-index: 40;
+}
+
+.app-datepicker-calendar.react-datepicker {
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    font-size: 0.875rem;
+    border: 1px solid var(--app-divider);
+    border-radius: 14px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    box-shadow: 0 18px 44px #00000038;
+    overflow: hidden;
+}
+
+.app-datepicker-calendar .react-datepicker__triangle {
+    display: none;
+}
+
+.app-datepicker-calendar .react-datepicker__header {
+    padding: 12px 10px 8px;
+    border-bottom: 1px solid var(--app-divider);
+    background: var(--app-background);
+}
+
+.app-datepicker-calendar .react-datepicker__current-month {
+    margin-bottom: 8px;
+    color: var(--app-text);
+    font-size: 0.9375rem;
+    font-weight: 700;
+}
+
+.app-datepicker-calendar .react-datepicker__header__dropdown {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.app-datepicker-calendar .react-datepicker__month-select,
+.app-datepicker-calendar .react-datepicker__year-select {
+    padding: 4px 8px;
+    border: 1px solid var(--app-border);
+    border-radius: 7px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.app-datepicker-calendar .react-datepicker__navigation {
+    top: 11px;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+}
+
+.app-datepicker-calendar .react-datepicker__navigation:hover {
+    background: var(--app-hover);
+}
+
+.app-datepicker-calendar .react-datepicker__navigation-icon::before {
+    border-color: var(--app-muted);
+    border-width: 2px 2px 0 0;
+}
+
+.app-datepicker-calendar .react-datepicker__day-names {
+    display: flex;
+    justify-content: space-around;
+    margin-top: 4px;
+}
+
+.app-datepicker-calendar .react-datepicker__day-name {
+    width: 34px;
+    line-height: 28px;
+    color: var(--app-muted);
+    font-size: 0.75rem;
+    font-weight: 650;
+}
+
+.app-datepicker-calendar .react-datepicker__month {
+    margin: 8px;
+}
+
+.app-datepicker-calendar .react-datepicker__day {
+    width: 34px;
+    line-height: 34px;
+    margin: 2px;
+    border-radius: 9px;
+    color: var(--app-text);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.app-datepicker-calendar .react-datepicker__day:hover:not(.react-datepicker__day--disabled):not(.react-datepicker__day--selected) {
+    background: var(--app-hover);
+    color: var(--app-text);
+}
+
+.app-datepicker-calendar .react-datepicker__day--outside-month {
+    color: var(--app-muted);
+    opacity: 0.55;
+}
+
+.app-datepicker-calendar .react-datepicker__day--today:not(.react-datepicker__day--selected) {
+    box-shadow: inset 0 0 0 1px var(--app-accent);
+    color: var(--app-accent);
+    font-weight: 700;
+}
+
+.app-datepicker-calendar .react-datepicker__day--keyboard-selected:not(.react-datepicker__day--selected) {
+    background: color-mix(in srgb, var(--app-accent) 18%, transparent);
+    color: var(--app-text);
+}
+
+.app-datepicker-calendar .react-datepicker__day--selected,
+.app-datepicker-calendar .react-datepicker__day--selected:hover {
+    background: var(--app-accent);
+    color: var(--app-action-text);
+    font-weight: 700;
+}
+
+.app-datepicker-calendar .react-datepicker__day--disabled {
+    color: var(--app-muted);
+    opacity: 0.35;
+    cursor: not-allowed;
+}
