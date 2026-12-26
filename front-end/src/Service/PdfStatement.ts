@@ -1,7 +1,13 @@
-import { getDocument, GlobalWorkerOptions, PasswordException, PasswordResponses } from 'pdfjs-dist';
+import { getDocument, GlobalWorkerOptions, OPS, PasswordException, PasswordResponses, type PDFPageProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { PositionedText } from '../Components/Types/StatementImport';
-import { prepareStatement } from './StatementParsers';
+import type { PagePosition, ParsedStatement, PositionedText, StatementPage, StatementReadProgress } from '../Components/Types/StatementImport';
+import { CurrencyCode, DEFAULT_CURRENCY } from '../Utils/currency';
+import { prepareStatement, StatementTableError } from './StatementParsers';
+import { hasTransactionLine, mergeScanText, retainScanLocators } from './StatementParsers/ScanLayout';
+import { currencyMismatchMessage } from './StatementParsers/GenericStatement';
+import { groupLines, lineText, statementMetadata } from './StatementParsers/StatementText';
+import { GenericStatementDraft, MarkedTableArea, markedHeaderOptions, markedTableDraft } from './StatementParsers/GenericStatementLayout';
+import { originalPagePosition, PageBounds, renderStatementPage } from './StatementPageGeometry';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -9,6 +15,35 @@ export const maxPdfBytes = 10 * 1024 * 1024;
 const maximumPages = 100;
 const maximumTextItems = 150_000;
 const timeoutMs = 60_000;
+const scanTimeoutMs = 45_000;
+
+type ReportProgress = (progress: StatementReadProgress) => void;
+type PageContent = {
+    page: PDFPageProxy;
+    native: PositionedText[];
+    scan?: PositionedText[];
+    rotation: number;
+    width: number;
+    excluded: boolean;
+    attemptedScan: boolean;
+};
+
+export type StatementExtraction = ReturnType<typeof prepareStatement> & {
+    statementHash: string;
+    pages: StatementPage[];
+    manualStatement?: ParsedStatement;
+    error?: string;
+};
+
+export interface StatementPdfSession {
+    retry(page: number, rotate: boolean, signal: AbortSignal, report: ReportProgress): Promise<StatementExtraction>;
+    exclude(page: number, excluded: boolean): StatementExtraction;
+    render(page: number, canvas: HTMLCanvasElement, signal: AbortSignal): Promise<(position: PagePosition) => PagePosition>;
+    tableHeaders(page: number, bounds: PageBounds): { position: PagePosition; label: string }[];
+    mapTable(area: MarkedTableArea, previous?: Pick<ParsedStatement, 'evidence'>): GenericStatementDraft;
+    redact(text: string): string;
+    close(): Promise<void>;
+}
 
 export class StatementPasswordError extends Error {
     constructor(readonly incorrect: boolean) {
@@ -16,9 +51,87 @@ export class StatementPasswordError extends Error {
     }
 }
 
+function interruptible<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const cancel = () => reject(signal.reason);
+        signal.addEventListener('abort', cancel, { once: true });
+        if (signal.aborted) cancel();
+        work.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+    });
+}
+
+function normalizeNative(items: PositionedText[], page: PDFPageProxy, rotation: number) {
+    const viewport = page.getViewport({ scale: 1, rotation });
+    return items.map(item => {
+        const [x, top] = viewport.convertToViewportPoint(item.x, item.y);
+        return { ...item, x, y: viewport.height - top, source: 'native' as const };
+    });
+}
+
+async function extractNative(page: PDFPageProxy, countItem: () => void) {
+    const reader = page.streamTextContent().getReader();
+    const items: PositionedText[] = [];
+    try {
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) return items;
+            for (const item of value.items) {
+                if (!('str' in item) || !item.str.trim()) continue;
+                countItem();
+                const [a, b, , , x, y] = item.transform;
+                const scale = Math.hypot(a, b) || 1;
+                const midX = x + (a * item.width / 2 - b * item.height / 3) / scale;
+                const midY = y + (b * item.width / 2 + a * item.height / 3) / scale;
+                items.push({
+                    text: item.str, page: page.pageNumber, x, y, width: item.width, height: item.height,
+                    position: originalPagePosition(page, midX, midY),
+                });
+            }
+        }
+    } finally {
+        void reader.cancel().catch(() => {});
+        reader.releaseLock();
+    }
+}
+
+async function hasRasterTable(page: PDFPageProxy) {
+    const operators = await page.getOperatorList();
+    const [left, bottom, right, top] = page.view;
+    const stack: number[][] = [];
+    let transform = [1, 0, 0, 1];
+    function applyMatrix([a, b, c, d]: number[]) {
+        const [x1, y1, x2, y2] = transform;
+        transform = [x1 * a + x2 * b, y1 * a + y2 * b, x1 * c + x2 * d, y1 * c + y2 * d];
+    }
+    return operators.fnArray.some((kind, index) => {
+        const args = operators.argsArray[index];
+        if (kind === OPS.save || kind === OPS.paintFormXObjectBegin) {
+            stack.push(transform);
+            if (kind === OPS.paintFormXObjectBegin && Array.isArray(args?.[0])) applyMatrix(args[0]);
+        } else if (kind === OPS.restore || kind === OPS.paintFormXObjectEnd) {
+            transform = stack.pop() ?? [1, 0, 0, 1];
+        } else if (kind === OPS.transform) {
+            applyMatrix(args);
+        } else if (kind === OPS.paintImageXObject || kind === OPS.paintInlineImageXObject || kind === OPS.paintImageMaskXObject) {
+            const [width, height] = kind === OPS.paintImageXObject ? [args[1], args[2]] : [args[0]?.width, args[0]?.height];
+            const [a, b, c, d] = transform;
+            // Image pixel dimensions alone would mistake high-resolution logos for scanned tables.
+            const drawnWidth = Math.hypot(a, b);
+            const drawnHeight = Math.hypot(c, d);
+            return width >= 300 && height >= 150 && drawnWidth >= (right - left) / 3
+                && (drawnHeight >= 65 || Math.abs(a * d - b * c) >= (right - left) * (top - bottom) / 12);
+        }
+        return false;
+    });
+}
+
 export async function readPdfStatement(
-    file: File, password: string, signal: AbortSignal, onProgress: (page: number, total: number) => void,
-) {
+    file: File,
+    password: string,
+    signal: AbortSignal,
+    report: ReportProgress,
+    targetCurrency: CurrencyCode = DEFAULT_CURRENCY,
+): Promise<{ extraction: StatementExtraction; session?: StatementPdfSession }> {
     if (file.size > maxPdfBytes) throw new Error('Choose a PDF that is 10 MiB or smaller.');
     if (!file.size) throw new Error('The selected file is empty.');
     signal.throwIfAborted();
@@ -34,58 +147,180 @@ export async function readPdfStatement(
     const task = getDocument({
         data, password, enableXfa: false, disableFontFace: true, useSystemFonts: false,
         useWasm: false, useWorkerFetch: false, isOffscreenCanvasSupported: false,
+        maxImageSize: 24_000_000,
     });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let cancel: (() => void) | undefined;
-    const interrupted = new Promise<never>((_resolve, reject) => {
-        cancel = () => reject(signal.reason);
-        signal.addEventListener('abort', cancel, { once: true });
-        timer = setTimeout(() => reject(new Error('Reading this statement took too long. Try a smaller PDF.')), timeoutMs);
-    });
-    async function extract() {
-        const document = await task.promise;
-        if (document.numPages > maximumPages) throw new Error('Choose a statement with at most 100 pages.');
-        const pages: PositionedText[][] = [];
+    const lifetime = new AbortController();
+    const close = async () => {
+        if (lifetime.signal.aborted) return;
+        lifetime.abort();
+        await task.destroy().catch(() => {});
+    };
+    let retainSession = false;
+    let ocr: ReturnType<typeof import('./StatementOcr')['createStatementOcr']> | undefined;
+    try {
+        const pdf = await interruptible(task.promise, AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]));
+        if (pdf.numPages > maximumPages) throw new Error('Choose a statement with at most 100 pages.');
+        const contents: PageContent[] = [];
         let textItems = 0;
-        for (let number = 1; number <= document.numPages; number++) {
-            signal.throwIfAborted();
-            onProgress(number, document.numPages);
-            const page = await document.getPage(number);
-            const reader = page.streamTextContent().getReader();
-            const positioned: PositionedText[] = [];
+        let details = statementMetadata([]);
+
+        function tableItems(number: number) {
+            const content = contents[number - 1];
+            if (!content || content.excluded) throw new Error('Include this page before marking its table.');
+            return content.scan ?? normalizeNative(content.native, content.page, content.rotation);
+        }
+
+        async function scan(
+            page: PDFPageProxy, content: PageContent, dpi: number, requestSignal: AbortSignal, progress: ReportProgress,
+        ) {
+            const scanSignal = AbortSignal.any([requestSignal, lifetime.signal, AbortSignal.timeout(scanTimeoutMs)]);
+            const update = (fraction?: number) => progress({ page: page.pageNumber, total: pdf.numPages, phase: 'ocr', fraction });
+            update();
             try {
-                while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    for (const item of value.items) {
-                        if (!('str' in item) || !item.str.trim()) continue;
-                        if (++textItems > maximumTextItems) throw new Error('This PDF contains too much text. Try a smaller statement.');
-                        positioned.push({
-                            text: item.str, page: number, x: item.transform[4], y: item.transform[5],
-                            width: item.width, height: item.height,
-                        });
+                const module = await interruptible(import('./StatementOcr'), scanSignal);
+                ocr ??= module.createStatementOcr();
+                const scanned = await ocr.recognize(page, content.rotation, dpi, scanSignal, update);
+                if (scanned.length > 10_000) throw new Error('Too many text items on this scan');
+                return mergeScanText(normalizeNative(content.native, page, content.rotation), scanned);
+            } catch {
+                requestSignal.throwIfAborted();
+                lifetime.signal.throwIfAborted();
+                return undefined;
+            }
+        }
+
+        function analyze(): StatementExtraction {
+            const tokens = contents.map(content => content.excluded ? [] : content.scan ?? content.native);
+            const pages: StatementPage[] = contents.map((content, index) => {
+                const source = content.attemptedScan ? (content.native.length ? 'mixed' : 'ocr') : 'native';
+                let status: StatementPage['status'] = 'needs-review';
+                if (content.excluded) status = 'excluded';
+                else if (!content.attemptedScan || content.scan !== undefined) {
+                    if (hasTransactionLine(tokens[index])) status = 'read';
+                    else if (groupLines(tokens[index]).some(line => /^(?:no transactions(?: found| to display| in this period)?|no activity)[.!]?$/i.test(lineText(line)))) {
+                        status = 'no-transactions';
                     }
                 }
+                return { page: index + 1, source, status, rotation: content.rotation };
+            });
+            details = statementMetadata(contents.flatMap(({ native, scan }) => groupLines(scan ?? native).map(lineText)));
+            if (details.metadata.detectedCurrency && details.metadata.detectedCurrency !== targetCurrency) {
+                return { statementHash, pages, error: currencyMismatchMessage(details.metadata.detectedCurrency, targetCurrency) };
+            }
+            const manualStatement: ParsedStatement = {
+                ...details.metadata,
+                currency: targetCurrency,
+                statementHash,
+                parserId: 'generic-text-statement',
+                parserVersion: '1',
+                rows: [],
+                issues: [],
+                reconciled: false,
+            };
+            try {
+                const analysis = prepareStatement(tokens, contents.map(content => content.width), targetCurrency);
+                if (analysis.statement) {
+                    const validPages = new Set(analysis.statement.rows.filter(row => row.amount > 0 && row.amountDate)
+                        .map(row => Number(/^p(\d+)-/.exec(row.sourceRowId)?.[1])));
+                    for (const item of pages) {
+                        if (item.status === 'read' && !validPages.has(item.page)) item.status = 'needs-review';
+                    }
+                }
+                return { ...analysis, statementHash, pages, manualStatement };
+            } catch (error) {
+                if (error instanceof StatementTableError) return { statementHash, pages, manualStatement, error: error.message };
+                if (error instanceof Error && (error.message.startsWith('Only INR') || error.message.startsWith('This statement uses'))) {
+                    return { statementHash, pages, error: error.message };
+                }
+                throw error;
+            }
+        }
+
+        for (let number = 1; number <= pdf.numPages; number++) {
+            const pageSignal = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+            report({ page: number, total: pdf.numPages, phase: 'text' });
+            const page = await interruptible(pdf.getPage(number), pageSignal);
+            try {
+                const native = await interruptible(extractNative(page, () => {
+                    if (++textItems > maximumTextItems) throw new Error('This PDF contains too much text. Try a smaller statement.');
+                }), pageSignal);
+                const rotation = page.rotate;
+                const width = page.getViewport({ scale: 1, rotation }).width;
+                const attemptedScan = !native.length || await interruptible(hasRasterTable(page), pageSignal);
+                const content: PageContent = { page, native, rotation, width, attemptedScan, excluded: false };
+                if (attemptedScan) content.scan = await scan(page, content, 150, signal, report);
+                textItems += content.scan?.length ?? 0;
+                if (textItems > maximumTextItems) throw new Error('This PDF contains too much text. Try a smaller statement.');
+                contents.push(content);
             } finally {
-                void reader.cancel().catch(() => {});
-                reader.releaseLock();
                 page.cleanup();
             }
-            pages.push(positioned);
         }
-        return { ...prepareStatement(pages), statementHash };
-    }
-    try {
-        return await Promise.race([interrupted, extract()]);
+        signal.throwIfAborted();
+
+        const extraction = analyze();
+        if (extraction.error?.startsWith('Only INR') || extraction.error?.startsWith('This statement uses')) {
+            return { extraction };
+        }
+        retainSession = true;
+        return {
+            extraction,
+            session: {
+                close,
+                redact: text => details.redact(text),
+                tableHeaders: (number, bounds) => markedHeaderOptions(tableItems(number), bounds, details.redact),
+                mapTable: (area, previous) => markedTableDraft(
+                    tableItems(area.page), area, contents[area.page - 1].rotation, details, previous, contents[area.page - 1].width,
+                ),
+                async retry(number, rotate, requestSignal, progress) {
+                    const page = await pdf.getPage(number);
+                    const content = contents[number - 1];
+                    const rotation = rotate ? (content.rotation + 90) % 360 : content.rotation;
+                    const width = page.getViewport({ scale: 1, rotation }).width;
+                    const updated = { ...content, rotation, width, attemptedScan: true, excluded: false };
+                    try {
+                        updated.scan = await scan(page, updated, 220, requestSignal, progress);
+                        if (updated.scan && content.scan) updated.scan = retainScanLocators(content.scan, updated.scan);
+                        // Keep the earlier readable extraction if retry failed to produce a table.
+                        if (updated.scan && hasTransactionLine(updated.scan) || !content.scan || !hasTransactionLine(content.scan)) {
+                            contents[number - 1] = updated;
+                        }
+                        return analyze();
+                    } finally {
+                        ocr?.dispose();
+                        ocr = undefined;
+                        page.cleanup();
+                    }
+                },
+                exclude(number, excluded) {
+                    contents[number - 1].excluded = excluded;
+                    return analyze();
+                },
+                async render(number, canvas, requestSignal) {
+                    const renderSignal = AbortSignal.any([requestSignal, lifetime.signal, AbortSignal.timeout(timeoutMs)]);
+                    const page = await interruptible(pdf.getPage(number), renderSignal);
+                    try {
+                        const viewport = await renderStatementPage(page, canvas, contents[number - 1].rotation, 1.8, renderSignal);
+                        return position => {
+                            const [x, y] = viewport.convertToPdfPoint(position.x * canvas.width, position.y * canvas.height);
+                            return originalPagePosition(page, x, y);
+                        };
+                    } finally {
+                        page.cleanup();
+                    }
+                },
+            },
+        };
     } catch (error) {
         if (error instanceof PasswordException) throw new StatementPasswordError(error.code === PasswordResponses.INCORRECT_PASSWORD);
+        if (error instanceof Error && error.name === 'TimeoutError') throw new Error('Reading this statement took too long. Try a smaller PDF.');
         if (error instanceof Error && ['InvalidPDFException', 'UnknownErrorException', 'FormatError'].includes(error.name)) {
             throw new Error('This PDF could not be read. Download a fresh copy and try again.');
         }
         throw error;
     } finally {
-        if (cancel) signal.removeEventListener('abort', cancel);
-        clearTimeout(timer);
-        await task.destroy().catch(() => {});
+        ocr?.dispose();
+        ocr = undefined;
+        if (!retainSession) await close();
     }
 }

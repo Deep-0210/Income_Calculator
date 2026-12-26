@@ -11,6 +11,7 @@ import { userAmountModel } from './Models/Amount';
 import { sessionModel } from './Models/Session';
 import { rateLimitModel } from './Models/RateLimit';
 import { bankModel } from './Models/Bank';
+import { bankStatementMappingModel } from './Models/BankStatementMapping';
 import { emailChangeModel } from './Models/EmailChange';
 import { statementImportModel } from './Models/StatementImport';
 import { statementImportLockModel } from './Models/StatementImportLock';
@@ -37,6 +38,7 @@ async function connectDatabase(): Promise<void> {
           sessionModel.init(),
           rateLimitModel.init(),
           bankModel.init(),
+          bankStatementMappingModel.init(),
           emailChangeModel.init(),
           statementImportModel.init(),
           statementImportLockModel.init(),

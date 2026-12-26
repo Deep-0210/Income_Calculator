@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { LuArrowDownLeft, LuArrowUpRight, LuTrash2, LuWallet } from 'react-icons/lu';
+import { CurrencyCode, DEFAULT_CURRENCY, formatMoney, formatSignedMoney, isSupportedCurrency, normalizeCurrency, SUPPORTED_CURRENCIES } from '../../Utils/currency';
 import DatePickerField from '../DatePickerField';
 import { AmountEntry, Bank } from '../Types/Type';
 
@@ -12,6 +13,7 @@ export interface DashboardFilters {
     from: string;
     to: string;
     bankId: string;
+    currency: string;
     amountType: string;
     search: string;
 }
@@ -54,6 +56,7 @@ export function defaultDashboardFilters(): DashboardFilters {
         from: `${prefix}-01`,
         to: `${prefix}-${String(now.getDate()).padStart(2, '0')}`,
         bankId: '',
+        currency: '',
         amountType: '',
         search: '',
     };
@@ -67,6 +70,7 @@ export function initialDashboardFilters(search: URLSearchParams): DashboardFilte
     const monthParam = Number(search.get('month'));
     const yearParam = Number(search.get('year'));
     const bankId = search.get('bankId') ?? '';
+    const currencyParam = search.get('currency');
     const amountType = search.get('amountType');
     const searchQuery = (search.get('search') ?? '').trim().slice(0, 100);
     const from = search.get('from') ?? '';
@@ -96,6 +100,7 @@ export function initialDashboardFilters(search: URLSearchParams): DashboardFilte
         ...defaults,
         ...periodPatch,
         bankId: /^[a-f0-9]{24}$/i.test(bankId) ? bankId.toLowerCase() : '',
+        currency: isSupportedCurrency(currencyParam) ? currencyParam : '',
         amountType: amountType === 'Credit' || amountType === 'Debit' ? amountType : '',
         search: searchQuery,
     };
@@ -129,6 +134,7 @@ export function buildFilterUrlParams(
     }
 
     if (filters.bankId) params.set('bankId', filters.bankId);
+    if (filters.currency) params.set('currency', filters.currency);
     if (filters.amountType) params.set('amountType', filters.amountType);
     if (filters.search) params.set('search', filters.search);
     if (page > 1) params.set('page', String(page));
@@ -263,6 +269,19 @@ export function FilterPanel({
             </div>
 
             <div className="dashboard-field">
+                <label htmlFor="filter-currency">Currency</label>
+                <select
+                    id="filter-currency"
+                    className="dashboard-input"
+                    value={draft.currency}
+                    onChange={event => setDraft(current => ({ ...current, currency: event.target.value }))}
+                >
+                    <option value="">All currencies</option>
+                    {SUPPORTED_CURRENCIES.map(code => <option key={code} value={code}>{code}</option>)}
+                </select>
+            </div>
+
+            <div className="dashboard-field">
                 <label htmlFor="filter-type">Type</label>
                 <select
                     id="filter-type"
@@ -304,21 +323,28 @@ export function SummaryCard({
     label,
     caption,
     signed,
+    currency,
     value,
 }: {
     kind: 'balance' | 'income' | 'expense';
     label: string;
     caption?: string;
     signed?: boolean;
+    currency?: CurrencyCode;
     value?: number;
 }) {
     const Icon = kind === 'balance' ? LuWallet : kind === 'income' ? LuArrowDownLeft : LuArrowUpRight;
     const isPositive = value !== undefined && value > 0;
     const isNegative = value !== undefined && value < 0;
+    const explicitCurrency = currency && currency !== DEFAULT_CURRENCY ? currency : undefined;
 
     let formattedValue = '—';
     if (value !== undefined) {
-        if (signed) {
+        if (explicitCurrency) {
+            formattedValue = signed
+                ? formatSignedMoney(value, explicitCurrency)
+                : formatMoney(value, explicitCurrency);
+        } else if (signed) {
             formattedValue = isPositive
                 ? `+${NUMBER_FORMAT.format(value)}`
                 : isNegative
@@ -401,7 +427,13 @@ export function DeleteConfirmation({
                     <span>{formatDisplayDate(entry.date)}{entry.bankName?.trim() && ` · ${entry.bankName.trim()}`}</span>
                 </div>
                 <strong className="dashboard-transaction-amount" data-type={isIncome ? 'income' : 'expense'}>
-                    {isIncome ? '+' : '−'}{NUMBER_FORMAT.format(entry.amount)}
+                    {(() => {
+                        const entryCurrency = normalizeCurrency(entry.currency);
+                        const formatted = entryCurrency !== DEFAULT_CURRENCY
+                            ? formatMoney(entry.amount, entryCurrency)
+                            : NUMBER_FORMAT.format(entry.amount);
+                        return `${isIncome ? '+' : '−'}${formatted}`;
+                    })()}
                 </strong>
             </div>
             <div className="dashboard-delete-actions">

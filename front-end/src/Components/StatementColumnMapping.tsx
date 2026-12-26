@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ParsedStatement } from './Types/StatementImport';
+import { CurrencyCode, DEFAULT_CURRENCY } from '../Utils/currency';
 import { mappingError, parseGenericStatement } from '../Service/StatementParsers/GenericStatement';
 import { looksLikeDate } from '../Service/StatementParsers/GenericStatementDates';
 import { ColumnMapping, GenericStatementDraft, readLayoutRows } from '../Service/StatementParsers/GenericStatementLayout';
@@ -12,6 +13,8 @@ export interface MappedStatement {
 interface Props {
     draft: GenericStatementDraft;
     initial: MappedStatement;
+    currency?: CurrencyCode;
+    notice?: string;
     onApply: (statement: Omit<ParsedStatement, 'statementHash'>, chosen: MappedStatement) => void;
     onCancel: () => void;
 }
@@ -21,7 +24,7 @@ const columnLabels = {
     debit: 'Debit amount', credit: 'Credit amount', amount: 'Transaction amount', direction: 'Debit / credit indicator',
 } as const;
 
-export default function StatementColumnMapping({ draft, initial, onApply, onCancel }: Props) {
+export default function StatementColumnMapping({ draft, initial, currency = DEFAULT_CURRENCY, notice, onApply, onCancel }: Props) {
     const [layoutIndex, setLayoutIndex] = useState(initial.layoutIndex);
     const [mapping, setMapping] = useState(initial.mapping);
     const [error, setError] = useState('');
@@ -56,7 +59,7 @@ export default function StatementColumnMapping({ draft, initial, onApply, onCanc
         const message = mappingError(mapping);
         if (message) { setError(message); return; }
         try {
-            onApply(parseGenericStatement(draft, layoutIndex, mapping), { layoutIndex, mapping });
+            onApply(parseGenericStatement(draft, layoutIndex, mapping, currency), { layoutIndex, mapping });
         } catch (cause) {
             setError(cause instanceof Error ? cause.message : 'Could not read rows with these columns.');
         }
@@ -67,9 +70,12 @@ export default function StatementColumnMapping({ draft, initial, onApply, onCanc
             <div className="import-section-heading">
                 <div>
                     <h2 id="statement-mapping-heading" ref={heading} tabIndex={-1}>Match statement columns</h2>
-                    <p>Use the example rows to match your bank’s columns. You’ll review the extracted transactions before saving.</p>
+                    <p>{draft.markedPage
+                        ? `Match the columns in the marked area on page ${draft.markedPage}. This replaces the extracted rows on that page.`
+                        : 'Use the example rows to match your bank’s columns. You’ll review the extracted transactions before saving.'}</p>
                 </div>
             </div>
+            {notice && <p className="import-saved-notice" role="status">{notice}</p>}
             <form className="import-form" onSubmit={submit}>
                 {draft.layouts.length > 1 && <div className="dashboard-field">
                     <label htmlFor="statement-column-layout">Table layout</label>

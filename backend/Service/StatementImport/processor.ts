@@ -1,22 +1,31 @@
 import { userAmountModel } from '../../Models/Amount';
-import { ImportJob, ImportSummary, RowResult, StoredRow, statementImportModel } from '../../Models/StatementImport';
+import { ImportJob, ImportSummary, ImportSummaryMinor, RowResult, StoredRow, statementImportModel } from '../../Models/StatementImport';
+import { CurrencyCode, DEFAULT_CURRENCY, normalizeCurrency } from '../../Utils/currency';
 import { amountFields } from '../TransactionFields';
 import { ImportLease, renewImportLease } from './lease';
 import { analyzeRows, findExactImportedRows, isPreviewStale } from './preview';
-import { IMPORT_CHUNK_SIZE, ImportError, isRetryableRow, toPaise } from './types';
+import { fromMinor, IMPORT_CHUNK_SIZE, ImportError, isRetryableRow, toMinor } from './types';
 
-export function summarizeJob(results: RowResult[], from: string, to: string): ImportSummary {
+export function summarizeJob(
+    results: RowResult[],
+    from: string,
+    to: string,
+    currency: CurrencyCode = DEFAULT_CURRENCY,
+): ImportSummary {
     const counts = { pending: 0, inserted: 0, already_imported: 0, failed: 0, needs_review: 0 };
-    let incomePaise = 0;
-    let expensesPaise = 0;
+    let incomeMinor = 0;
+    let expensesMinor = 0;
 
     for (const row of results) {
         counts[row.status]++;
         if (row.status === 'inserted') {
-            if (row.amountType === 'Credit') incomePaise += toPaise(row.amount);
-            else expensesPaise += toPaise(row.amount);
+            const minor = row.amountMinor ? Number(row.amountMinor) : toMinor(row.amount, currency);
+            if (row.amountType === 'Credit') incomeMinor += minor;
+            else expensesMinor += minor;
         }
     }
+
+    const netMinor = incomeMinor - expensesMinor;
 
     return {
         submitted: results.length,
@@ -25,11 +34,33 @@ export function summarizeJob(results: RowResult[], from: string, to: string): Im
         alreadyImported: counts.already_imported,
         failed: counts.failed,
         needsReview: counts.needs_review,
-        incomeAdded: incomePaise / 100,
-        expensesAdded: expensesPaise / 100,
-        netAdded: (incomePaise - expensesPaise) / 100,
+        incomeAdded: fromMinor(incomeMinor, currency),
+        expensesAdded: fromMinor(expensesMinor, currency),
+        netAdded: fromMinor(netMinor, currency),
         from,
         to,
+    };
+}
+
+export function summarizeJobMinor(
+    results: RowResult[],
+    currency: CurrencyCode = DEFAULT_CURRENCY,
+): ImportSummaryMinor {
+    let incomeMinor = 0;
+    let expensesMinor = 0;
+
+    for (const row of results) {
+        if (row.status === 'inserted') {
+            const minor = row.amountMinor ? Number(row.amountMinor) : toMinor(row.amount, currency);
+            if (row.amountType === 'Credit') incomeMinor += minor;
+            else expensesMinor += minor;
+        }
+    }
+
+    return {
+        incomeAddedMinor: String(incomeMinor),
+        expensesAddedMinor: String(expensesMinor),
+        netAddedMinor: String(incomeMinor - expensesMinor),
     };
 }
 
@@ -42,7 +73,8 @@ export async function syncConfirmedRows(
     candidates: StoredRow[],
     resultsById: Map<string, RowResult>,
 ): Promise<StoredRow[]> {
-    const exact = await findExactImportedRows(job, candidates);
+    const currency = normalizeCurrency(job.currency);
+    const exact = await findExactImportedRows({ user: job.user, bankId: job.bankId, currency }, candidates);
     const missing: StoredRow[] = [];
 
     for (const row of candidates) {
@@ -62,7 +94,9 @@ export async function syncConfirmedRows(
 
 async function persistJobProgress(job: ImportJob, lease: ImportLease, finalize = false): Promise<void> {
     await renewImportLease(lease);
-    job.summary = summarizeJob(job.rowResults, job.summary.from, job.summary.to);
+    const currency = normalizeCurrency(job.currency);
+    job.summary = summarizeJob(job.rowResults, job.summary.from, job.summary.to, currency);
+    job.summaryMinor = summarizeJobMinor(job.rowResults, currency);
 
     if (finalize) {
         const hasUnfinished = job.summary.pending || job.summary.failed || job.summary.needsReview;
@@ -76,6 +110,7 @@ async function persistJobProgress(job: ImportJob, lease: ImportLease, finalize =
             $set: {
                 rowResults: job.rowResults,
                 summary: job.summary,
+                summaryMinor: job.summaryMinor,
                 status: job.status,
                 rows: job.rows,
                 completedAt: job.completedAt,
@@ -102,7 +137,8 @@ async function filterRecoverableRows(
 
     // First, confirm any rows that were actually saved before the interruption.
     const unconfirmed = await syncConfirmedRows(job, pendingRows, resultsById);
-    const preview = await analyzeRows(job, unconfirmed, job._id);
+    const currency = normalizeCurrency(job.currency);
+    const preview = await analyzeRows({ user: job.user, bankId: job.bankId, currency }, unconfirmed, job.statementHash, job._id);
 
     const exactDuringPreview = unconfirmed.filter((_row, index) => preview[index].status === 'already_imported');
     if (exactDuringPreview.length) {
@@ -128,6 +164,7 @@ export async function processImportJob(
     lease: ImportLease,
     isRecovery: boolean,
 ): Promise<ImportJob> {
+    const currency = normalizeCurrency(job.currency);
     const resultsById = new Map(job.rowResults.map(row => [row.sourceRowId, row]));
     let pending = job.rows.filter(row => isRetryableRow(resultsById.get(row.sourceRowId)!));
 
@@ -143,10 +180,12 @@ export async function processImportJob(
             const filter = { user: job.user, importBankId: job.bankId, importKey: row.importKey };
             const fields = {
                 ...filter,
-                ...amountFields(row),
+                ...amountFields(row, currency),
                 bankId: job.bankId,
                 bankName: job.bankName,
                 importId: job._id,
+                importStatementHash: job.statementHash,
+                importSourceRowId: row.sourceRowId,
                 importReference: row.reference || undefined,
                 createdAt: now,
                 updatedAt: now,

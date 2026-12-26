@@ -13,6 +13,7 @@ import {
     LuReceiptText,
     LuTrash2,
 } from 'react-icons/lu';
+import { DEFAULT_CURRENCY, formatMoney, formatSignedMoney, normalizeCurrency } from '../Utils/currency';
 import { apiRequest, errorMessage } from '../Service/Service';
 import {
     buildFilterUrlParams,
@@ -59,6 +60,7 @@ function buildTransactionQuery(
     }
 
     if (selectedBank) query.set('bankId', selectedBank);
+    if (filters.currency) query.set('currency', filters.currency);
     if (filters.amountType) query.set('amountType', filters.amountType);
     if (filters.search) query.set('search', filters.search);
     return query.toString();
@@ -146,8 +148,15 @@ export default function DataPrint({
     const overallBalance = Math.round((overallCredit - overallDebit) * 100) / 100;
     const balance = Math.round((credit - debit) * 100) / 100;
 
+    const filteredCurrencySummaries = data?.currencySummaries ?? [];
+    const overallCurrencyTotals = data?.overallCurrencyTotals ?? [];
+    const hasMultiFilteredCurrencies = filteredCurrencySummaries.length > 1;
+    const hasMultiOverallCurrencies = overallCurrencyTotals.length > 1;
+    const singleFiltered = filteredCurrencySummaries.length === 1 ? filteredCurrencySummaries[0] : undefined;
+    const singleOverall = overallCurrencyTotals.length === 1 ? overallCurrencyTotals[0] : undefined;
+
     const busy = disabled || deleting !== null || loading;
-    const hasExtraFilters = Boolean(selectedBank || filters.amountType || filters.search);
+    const hasExtraFilters = Boolean(selectedBank || filters.currency || filters.amountType || filters.search);
     const periodLabel = filters.mode === 'month'
         ? `${MONTHS[filters.month - 1].label} ${filters.year}`
         : filters.mode === 'range'
@@ -158,12 +167,17 @@ export default function DataPrint({
     const activeDetails = [
         periodLabel,
         activeBankName,
+        filters.currency,
         filters.amountType === 'Credit' ? 'Income' : filters.amountType === 'Debit' ? 'Expense' : '',
         filters.search ? `Search: ${filters.search}` : '',
     ].filter(Boolean).join(' · ');
 
     const periodTitle = filters.mode === 'month' ? 'Monthly' : filters.mode === 'range' ? 'Period' : 'Filtered';
-    const periodCaption = hasExtraFilters ? `${periodLabel} · filtered` : periodLabel;
+    const periodCaption = [
+        periodLabel,
+        singleFiltered ? singleFiltered.currency : '',
+        hasExtraFilters ? 'filtered' : '',
+    ].filter(Boolean).join(' · ');
 
     return (
         <>
@@ -185,48 +199,110 @@ export default function DataPrint({
                     }}
                 />
 
-                <div className="dashboard-metrics" role="group" aria-label="Financial summary" aria-busy={loading}>
-                    <SummaryCard
-                        kind="balance"
-                        label={`${periodTitle} balance`}
-                        caption={periodCaption}
-                        value={data ? balance : undefined}
-                    />
-                    <SummaryCard
-                        kind="income"
-                        label={`${periodTitle} income`}
-                        caption={periodCaption}
-                        value={data ? credit : undefined}
-                    />
-                    <SummaryCard
-                        kind="expense"
-                        label={`${periodTitle} expenses`}
-                        caption={periodCaption}
-                        value={data ? debit : undefined}
-                    />
-                </div>
+                {hasMultiFilteredCurrencies ? (
+                    <div className="dashboard-currency-groups" role="group" aria-label="Financial summary" aria-busy={loading}>
+                        {filteredCurrencySummaries.map(group => (
+                            <div className="dashboard-currency-section" key={group.currency}>
+                                <h2 className="dashboard-currency-heading">{periodTitle} summary · {group.currency}</h2>
+                                <div className="dashboard-metrics">
+                                    <SummaryCard
+                                        kind="balance"
+                                        label={`${periodTitle} balance (${group.currency})`}
+                                        caption={`${periodLabel} · ${group.currency}`}
+                                        value={group.periodNet}
+                                    />
+                                    <SummaryCard
+                                        kind="income"
+                                        label={`${periodTitle} income (${group.currency})`}
+                                        caption={`${periodLabel} · ${group.currency}`}
+                                        value={group.periodCredit}
+                                    />
+                                    <SummaryCard
+                                        kind="expense"
+                                        label={`${periodTitle} expenses (${group.currency})`}
+                                        caption={`${periodLabel} · ${group.currency}`}
+                                        value={group.periodDebit}
+                                    />
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                ) : (
+                    <div className="dashboard-metrics" role="group" aria-label="Financial summary" aria-busy={loading}>
+                        <SummaryCard
+                            kind="balance"
+                            label={`${periodTitle} balance`}
+                            caption={periodCaption}
+                            currency={singleFiltered?.currency}
+                            value={data ? (singleFiltered ? singleFiltered.periodNet : balance) : undefined}
+                        />
+                        <SummaryCard
+                            kind="income"
+                            label={`${periodTitle} income`}
+                            caption={periodCaption}
+                            currency={singleFiltered?.currency}
+                            value={data ? (singleFiltered ? singleFiltered.periodCredit : credit) : undefined}
+                        />
+                        <SummaryCard
+                            kind="expense"
+                            label={`${periodTitle} expenses`}
+                            caption={periodCaption}
+                            currency={singleFiltered?.currency}
+                            value={data ? (singleFiltered ? singleFiltered.periodDebit : debit) : undefined}
+                        />
+                    </div>
+                )}
 
-                <div className="dashboard-account-totals" role="group" aria-label="Account lifetime totals" aria-busy={loading}>
-                    <SummaryCard
-                        kind="income"
-                        label="Total earned"
-                        caption="All banks · all dates"
-                        value={data ? overallCredit : undefined}
-                    />
-                    <SummaryCard
-                        kind="expense"
-                        label="Total spent"
-                        caption="All banks · all dates"
-                        value={data ? overallDebit : undefined}
-                    />
-                    <SummaryCard
-                        kind="balance"
-                        label="Total conclusion"
-                        caption="Earned − spent · all dates"
-                        signed
-                        value={data ? overallBalance : undefined}
-                    />
-                </div>
+                {hasMultiOverallCurrencies ? (
+                    <div className="dashboard-currency-groups" role="group" aria-label="Account lifetime totals" aria-busy={loading}>
+                        <div className="dashboard-currency-balances" aria-label="Account balances by currency">
+                            {overallCurrencyTotals.map(group => (
+                                <div className="dashboard-metric dashboard-metric--balance" key={group.currency}>
+                                    <div className="dashboard-metric-heading">
+                                        <span>Total conclusion ({group.currency})</span>
+                                    </div>
+                                    <strong
+                                        className="dashboard-metric-value"
+                                        data-positive={group.net > 0 ? 'true' : undefined}
+                                        data-negative={group.net < 0}
+                                    >
+                                        {formatSignedMoney(group.net, group.currency)}
+                                    </strong>
+                                    <div className="dashboard-metric-total">
+                                        <span>
+                                            Earned {formatMoney(group.credit, group.currency)} · Spent {formatMoney(group.debit, group.currency)}
+                                        </span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                ) : (
+                    <div className="dashboard-account-totals" role="group" aria-label="Account lifetime totals" aria-busy={loading}>
+                        <SummaryCard
+                            kind="income"
+                            label="Total earned"
+                            caption={singleOverall && singleOverall.currency !== DEFAULT_CURRENCY ? `All banks · ${singleOverall.currency}` : 'All banks · all dates'}
+                            currency={singleOverall?.currency}
+                            value={data ? (singleOverall ? singleOverall.credit : overallCredit) : undefined}
+                        />
+                        <SummaryCard
+                            kind="expense"
+                            label="Total spent"
+                            caption={singleOverall && singleOverall.currency !== DEFAULT_CURRENCY ? `All banks · ${singleOverall.currency}` : 'All banks · all dates'}
+                            currency={singleOverall?.currency}
+                            value={data ? (singleOverall ? singleOverall.debit : overallDebit) : undefined}
+                        />
+                        <SummaryCard
+                            kind="balance"
+                            label="Total conclusion"
+                            caption={singleOverall && singleOverall.currency !== DEFAULT_CURRENCY ? `Earned − spent · ${singleOverall.currency}` : 'Earned − spent · all dates'}
+                            signed
+                            currency={singleOverall?.currency}
+                            value={data ? (singleOverall ? singleOverall.net : overallBalance) : undefined}
+                        />
+                    </div>
+                )}
             </section>
 
             <div className="dashboard-workspace">
@@ -300,6 +376,8 @@ export default function DataPrint({
                                     {data.UserAllDAta.map(entry => {
                                         const isIncome = entry.amountType === 'Credit';
                                         const isDeleting = deleting === entry._id;
+                                        const entryCurrency = normalizeCurrency(entry.currency);
+                                        const showExplicitCurrency = hasMultiOverallCurrencies || entryCurrency !== DEFAULT_CURRENCY;
 
                                         return (
                                             <tr key={entry._id} data-editing={editingId === entry._id}>
@@ -323,7 +401,9 @@ export default function DataPrint({
                                                     </span>
                                                 </td>
                                                 <td className="dashboard-transaction-amount" data-type={isIncome ? 'income' : 'expense'}>
-                                                    {isIncome ? '+' : '−'}{NUMBER_FORMAT.format(entry.amount)}
+                                                    {showExplicitCurrency
+                                                        ? `${isIncome ? '+' : '−'}${formatMoney(entry.amount, entryCurrency)}`
+                                                        : `${isIncome ? '+' : '−'}${NUMBER_FORMAT.format(entry.amount)}`}
                                                 </td>
                                                 <td className="dashboard-transaction-controls">
                                                     <div className="dashboard-row-actions">

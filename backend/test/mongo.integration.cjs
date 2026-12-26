@@ -538,6 +538,10 @@ test('statement import keeps the golden selection, protects ownership and detect
     assert.equal((await api(`${endpoint}/${result.importId}/retry`, 'POST', {}, outsider)).status, 404);
     assert.equal((await api(`${endpoint}/${result.importId}`, 'GET', undefined, owner)).status, 200);
     const fuel = result.rows[1].transactionId;
+    assert.equal((await api(`transactions/${fuel}`, 'GET', undefined, outsider)).status, 404);
+    const savedFuel = await (await api(`transactions/${fuel}`, 'GET', undefined, owner)).json();
+    assert.equal(savedFuel.description, 'Fuel purchase');
+    assert.equal(savedFuel.importKey, undefined);
     const record = await userAmountModel.findById(fuel).lean();
     assert.equal(record.importBankId.toString(), owned._id);
     assert.equal((await api(`transactions/${fuel}`, 'PUT', { amount: 5, amountType: 'Debit', description: 'Edited fuel', amountDate: '2026-12-02', bankId: null }, owner)).status, 200);
@@ -545,6 +549,66 @@ test('statement import keeps the golden selection, protects ownership and detect
     assert.equal((await api(`transactions/${fuel}`, 'DELETE', undefined, owner)).status, 200);
     assert.equal((await (await confirm(request)).json()).summary.inserted, 4);
     assert.equal(await userAmountModel.exists({ _id: fuel }), null);
+});
+
+test('uses scanned page locations for exact replay, nearby matches, and distinct identical payments', async () => {
+    const email = 'scan-fixture@example.com';
+    const password = 'G6!xC8ar';
+    await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
+    const cookie = cookieOf(await api('auth/session', 'POST', { email, password }));
+    const bank = await (await api('banks', 'POST', { name: 'Scan fixture bank' }, cookie)).json();
+    const envelope = {
+        bankId: bank._id, statementHash: 'd'.repeat(64), parserId: 'hdfc-text', parserVersion: '1', currency: 'INR',
+    };
+    const transaction = { amountDate: '2026-12-02', description: 'Fuel purchase', amountType: 'Debit', amount: 450.50 };
+    const first = { ...transaction, sourceRowId: 'p1-r2' };
+    const second = { ...transaction, sourceRowId: 'p2-o2100-980' };
+    const third = { ...transaction, sourceRowId: 'p2-o2400-980' };
+    const preview = rows => api('transactions/imports/preview', 'POST', { ...envelope, rows }, cookie);
+    const save = rows => api('transactions/imports', 'POST', { ...envelope, requestId: crypto.randomUUID(), rows }, cookie);
+    assert.equal((await preview([{ ...second, sourceRowId: 'p2-o10001-980' }])).status, 400);
+    assert.equal((await save([first])).status, 201);
+    assert.equal((await (await preview([second])).json()).rows[0].status, 'ready');
+    assert.equal((await save([second])).status, 201);
+    const shifted = { ...second, sourceRowId: 'p2-o2120-1000', amount: 450 };
+    const replay = await (await preview([first, second, shifted, third])).json();
+    assert.deepEqual(replay.rows.map(row => row.status), ['already_imported', 'already_imported', 'possible_duplicate', 'ready']);
+    assert.equal(replay.rows[2].matchCount, 1);
+    assert.equal((await save([shifted])).status, 409);
+    assert.equal((await save([third])).status, 201);
+    assert.equal(await userAmountModel.countDocuments({ bankId: bank._id }), 3);
+});
+
+test('accepts recovered source rows and protects a saved line across manual and OCR imports', async () => {
+    const email = 'manual-source@example.com';
+    const password = 'R8!pU6an';
+    await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
+    const cookie = cookieOf(await api('auth/session', 'POST', { email, password }));
+    const bank = await (await api('banks', 'POST', { name: 'Recovery fixture bank' }, cookie)).json();
+    const envelope = {
+        bankId: bank._id, statementHash: 'e'.repeat(64), parserId: 'hdfc-text', parserVersion: '1', currency: 'INR',
+    };
+    const manual = { sourceRowId: 'p2-m2100-950', amountDate: '2026-12-03', description: 'Consulting fee', amountType: 'Credit', amount: 1200 };
+    const preview = rows => api('transactions/imports/preview', 'POST', { ...envelope, rows }, cookie);
+    const confirm = (rows, requestId = crypto.randomUUID()) => api('transactions/imports', 'POST', { ...envelope, requestId, rows }, cookie);
+    const overlappingOcr = { ...manual, sourceRowId: 'p2-o2120-970' };
+    const distinct = { ...manual, sourceRowId: 'p2-o2550-970' };
+    assert.equal((await preview([{ ...manual, sourceRowId: 'p2-m2001-20001' }])).status, 400);
+    const batch = await (await preview([manual, overlappingOcr])).json();
+    assert.equal(batch.rows[0].status, 'invalid');
+    assert.equal((await confirm([manual, overlappingOcr])).status, 409);
+    assert.equal(await userAmountModel.countDocuments({ bankId: bank._id }), 0);
+    const requestId = crypto.randomUUID();
+    assert.equal((await confirm([manual], requestId)).status, 201);
+    assert.equal((await confirm([manual], requestId)).status, 200);
+    const replay = await (await preview([manual, overlappingOcr, distinct])).json();
+    assert.deepEqual(replay.rows.map(row => row.status), ['already_imported', 'possible_duplicate', 'ready']);
+    assert.equal(replay.rows[1].sourceConflict, true);
+    assert.equal((await confirm([{ ...overlappingOcr, allowPossibleDuplicate: true, acknowledgedMatchHash: '0'.repeat(64) }])).status, 409);
+    assert.equal((await confirm([distinct])).status, 201);
+    const reversed = await (await preview([{ ...manual, sourceRowId: 'p2-m2560-960' }])).json();
+    assert.equal(reversed.rows[0].sourceConflict, true);
+    assert.equal(await userAmountModel.countDocuments({ bankId: bank._id }), 2);
 });
 
 test('recovers a partially saved statement by retrying only unconfirmed rows', async () => {
@@ -620,4 +684,246 @@ test('recovers a partially saved statement by retrying only unconfirmed rows', a
     } finally {
         userAmountModel.bulkWrite = bulk;
     }
+});
+
+test('manages reusable bank statement column mappings with ownership isolation, replace, delete, and bank cleanup', async () => {
+    const { bankStatementMappingModel } = require('../dist/Models/BankStatementMapping');
+    const login = email => api('auth/session', 'POST', { email, password: 'P3!kV7qn' });
+    for (const email of ['map-owner@example.com', 'map-other@example.com']) {
+        await userRegisterModel.create({ email, password: await bcrypt.hash('P3!kV7qn', 10) });
+    }
+    const owner = cookieOf(await login('map-owner@example.com'));
+    const outsider = cookieOf(await login('map-other@example.com'));
+    const primary = await (await api('banks', 'POST', { name: 'Bank Alpha' }, owner)).json();
+    const secondary = await (await api('banks', 'POST', { name: 'Bank Beta' }, owner)).json();
+    const outsiderBank = await (await api('banks', 'POST', { name: 'Outsider Bank' }, outsider)).json();
+
+    const firstPayload = {
+        schemaVersion: '1',
+        parserId: 'generic-text-statement',
+        parserVersion: '1',
+        hasHeader: true,
+        columns: [
+            { role: 'unknown', x: 400, right: 1500 },
+            { role: 'unknown', x: 1800, right: 4500 },
+            { role: 'unknown', x: 5200, right: 6600 },
+            { role: 'unknown', x: 6900, right: 8300 },
+            { role: 'unknown', x: 8500, right: 9600 },
+        ],
+        mapping: { mode: 'separate', dateOrder: 'month-first', date: 0, description: 1, debit: 2, credit: 3, balance: 4 },
+    };
+    const secondPayload = {
+        schemaVersion: '1',
+        parserId: 'generic-text-statement',
+        parserVersion: '1',
+        hasHeader: false,
+        columns: [
+            { role: 'unknown', x: 500, right: 1600 },
+            { role: 'unknown', x: 2000, right: 5000 },
+            { role: 'unknown', x: 5800, right: 7500 },
+            { role: 'unknown', x: 7800, right: 9300 },
+        ],
+        mapping: { mode: 'signed', dateOrder: 'day-first', date: 0, description: 1, amount: 2, balance: 3 },
+    };
+
+    assert.equal((await api(`banks/${primary._id}/mappings`, 'GET', undefined, '')).status, 401);
+    assert.equal((await api(`banks/${primary._id}/mappings`, 'GET', undefined, outsider)).status, 404);
+    assert.equal((await api(`banks/${primary._id}/mappings`, 'POST', firstPayload, outsider)).status, 404);
+    assert.equal((await api(`banks/${primary._id}/mappings`, 'POST', { ...firstPayload, accountNumber: '123456' }, owner)).status, 400);
+
+    const createdOne = await api(`banks/${primary._id}/mappings`, 'POST', firstPayload, owner);
+    assert.equal(createdOne.status, 201);
+    const savedOne = await createdOne.json();
+    assert.equal(savedOne.bankId, primary._id);
+    assert.match(savedOne.signature, /^[0-9a-f]{64}$/);
+    const rawDoc = await bankStatementMappingModel.findById(savedOne._id).lean();
+    assert.deepEqual(Object.keys(rawDoc).sort(), [
+        '__v', '_id', 'bankId', 'columns', 'createdAt', 'hasHeader', 'mapping',
+        'parserId', 'parserVersion', 'schemaVersion', 'signature', 'updatedAt', 'user',
+    ]);
+
+    const createdTwo = await api(`banks/${primary._id}/mappings`, 'POST', secondPayload, owner);
+    assert.equal(createdTwo.status, 201);
+    const savedTwo = await createdTwo.json();
+    assert.notEqual(savedTwo.signature, savedOne.signature);
+
+    // Same structural signature upserts rather than duplicating.
+    const upserted = await api(`banks/${primary._id}/mappings`, 'POST', {
+        ...firstPayload,
+        mapping: { ...firstPayload.mapping, dateOrder: 'day-first' },
+    }, owner);
+    assert.equal(upserted.status, 200);
+    assert.equal((await upserted.json())._id, savedOne._id);
+
+    // Isolation between users and banks on read, replace, and delete.
+    assert.equal((await api(`banks/${primary._id}/mappings/${savedOne._id}`, 'PUT', firstPayload, outsider)).status, 404);
+    assert.equal((await api(`banks/${secondary._id}/mappings/${savedOne._id}`, 'PUT', firstPayload, owner)).status, 404);
+    assert.equal((await api(`banks/${outsiderBank._id}/mappings/${savedOne._id}`, 'DELETE', undefined, outsider)).status, 404);
+    assert.equal((await api(`banks/${secondary._id}/mappings/${savedOne._id}`, 'DELETE', undefined, owner)).status, 404);
+
+    // Replace mapping cleanly, including shifting positions.
+    const replaced = await api(`banks/${primary._id}/mappings/${savedOne._id}`, 'PUT', {
+        ...firstPayload,
+        columns: firstPayload.columns.map(column => ({ ...column, x: column.x + 280, right: column.right + 280 })),
+        mapping: { ...firstPayload.mapping, debit: 3, credit: 2 },
+    }, owner);
+    assert.equal(replaced.status, 200);
+    assert.equal((await replaced.json()).mapping.debit, 3);
+
+    const listed = await (await api(`banks/${primary._id}/mappings`, 'GET', undefined, owner)).json();
+    assert.equal(listed.length, 2);
+    assert.equal((await (await api(`banks/${secondary._id}/mappings`, 'GET', undefined, owner)).json()).length, 0);
+
+    // Delete single mapping, then verify bank deletion removes any remaining mappings.
+    assert.equal((await api(`banks/${primary._id}/mappings/${savedTwo._id}`, 'DELETE', undefined, owner)).status, 200);
+    assert.equal(await bankStatementMappingModel.countDocuments({ bankId: primary._id }), 1);
+    assert.equal((await api(`banks/${primary._id}`, 'DELETE', undefined, owner)).status, 200);
+    assert.equal(await bankStatementMappingModel.countDocuments({ bankId: primary._id }), 0);
+});
+
+test('enforces bank/transaction currency matching, multi-currency imports, and grouped currency totals', async () => {
+    const email = 'multi-currency@example.com';
+    const password = 'M8!xR4qn';
+    await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
+    const cookie = cookieOf(await api('auth/session', 'POST', { email, password }));
+
+    const inrBank = await (await api('banks', 'POST', { name: 'INR Savings' }, cookie)).json();
+    assert.equal(inrBank.currency, 'INR');
+    const usdBank = await (await api('banks', 'POST', { name: 'US Bank', currency: 'USD' }, cookie)).json();
+    assert.equal(usdBank.currency, 'USD');
+    const jpyBank = await (await api('banks', 'POST', { name: 'Tokyo Bank', currency: 'JPY' }, cookie)).json();
+    assert.equal(jpyBank.currency, 'JPY');
+
+    // Unused bank can change currency; used bank cannot.
+    const editableBank = await (await api('banks', 'POST', { name: 'Temp Bank', currency: 'EUR' }, cookie)).json();
+    assert.equal((await api(`banks/${editableBank._id}`, 'PUT', { name: 'Temp Bank', currency: 'GBP' }, cookie)).status, 200);
+
+    // Manual transactions: reject mismatched bank currency or invalid decimal exponent.
+    assert.equal((await api('transactions', 'POST', {
+        amount: 50, currency: 'INR', amountType: 'Credit', amountDate: '2026-02-01', bankId: usdBank._id,
+    }, cookie)).status, 400);
+    assert.equal((await api('transactions', 'POST', {
+        amount: 50.5, amountType: 'Debit', amountDate: '2026-02-01', bankId: jpyBank._id,
+    }, cookie)).status, 400);
+
+    // Valid multi-currency manual entries using minor units and bank-derived currency.
+    assert.equal((await api('transactions', 'POST', {
+        amount: 10000, amountType: 'Credit', amountDate: '2026-02-01', bankId: inrBank._id, description: 'INR Deposit',
+    }, cookie)).status, 201);
+    assert.equal((await api('transactions', 'POST', {
+        amountMinor: '15000', amountType: 'Credit', amountDate: '2026-02-02', bankId: usdBank._id, description: 'USD Deposit',
+    }, cookie)).status, 201);
+    assert.equal((await api('transactions', 'POST', {
+        amountMinor: '2500', amountType: 'Debit', amountDate: '2026-02-02', bankId: jpyBank._id, description: 'JPY Fee',
+    }, cookie)).status, 201);
+    assert.equal((await api('transactions', 'POST', {
+        amount: 20, currency: 'USD', amountType: 'Debit', amountDate: '2026-02-03', bankId: null, description: 'USD Card Charge',
+    }, cookie)).status, 201);
+
+    // Changing bank currency after transactions exist is rejected.
+    assert.equal((await api(`banks/${usdBank._id}`, 'PUT', { name: 'US Bank', currency: 'EUR' }, cookie)).status, 409);
+
+    // Statement import currency mismatch check.
+    const usdRows = [
+        { sourceRowId: 'p1-r1', amountDate: '2026-02-05', description: 'USD Client Payment', amountType: 'Credit', amount: 1234.56 },
+        { sourceRowId: 'p1-r2', amountDate: '2026-02-06', description: 'USD Wire Fee', amountType: 'Debit', amount: 34.56 },
+    ];
+    assert.equal((await api('transactions/imports/preview', 'POST', {
+        bankId: inrBank._id, statementHash: 'f'.repeat(64), parserId: 'generic-text-statement', parserVersion: '1', currency: 'USD', rows: usdRows,
+    }, cookie)).status, 409);
+
+    const usdPreview = await api('transactions/imports/preview', 'POST', {
+        bankId: usdBank._id, statementHash: 'f'.repeat(64), parserId: 'generic-text-statement', parserVersion: '1', currency: 'USD', rows: usdRows,
+    }, cookie);
+    assert.equal(usdPreview.status, 200);
+    assert.equal((await usdPreview.json()).summaryMinor.netMinor, '120000');
+
+    const usdConfirm = await api('transactions/imports', 'POST', {
+        bankId: usdBank._id,
+        statementHash: 'f'.repeat(64),
+        parserId: 'generic-text-statement',
+        parserVersion: '1',
+        currency: 'USD',
+        requestId: crypto.randomUUID(),
+        rows: usdRows,
+    }, cookie);
+    assert.equal(usdConfirm.status, 201);
+    const usdResult = await usdConfirm.json();
+    assert.equal(usdResult.currency, 'USD');
+    assert.equal(usdResult.summaryMinor.netAddedMinor, '120000');
+
+    // Grouped totals separate INR, JPY, and USD cleanly.
+    const summaryRes = await (await api('transactions?page=1&limit=10&month=2&year=2026', 'GET', undefined, cookie)).json();
+    assert.deepEqual(summaryRes.overallCurrencyTotals.map(entry => [entry.currency, entry.creditMinor, entry.debitMinor, entry.netMinor]), [
+        ['INR', '1000000', '0', '1000000'],
+        ['JPY', '0', '2500', '-2500'],
+        ['USD', '138456', '5456', '133000'],
+    ]);
+
+    const usdOnly = await (await api('transactions?page=1&limit=10&period=all&currency=USD', 'GET', undefined, cookie)).json();
+    assert.equal(usdOnly.totalCount, 4);
+    assert.deepEqual(usdOnly.currencySummaries.map(entry => entry.currency), ['USD']);
+});
+
+test('audits, resumes interrupted batch currency migrations, preserves historical replay, and rolls back cleanly', async () => {
+    const {
+        auditCurrencyTotals,
+        migrateLegacyCurrencyData,
+        rollbackCurrencyMigration,
+    } = require('../dist/Service/CurrencyMigration');
+    const { bankModel } = require('../dist/Models/Bank');
+
+    const email = 'legacy-migration@example.com';
+    const password = 'L7!pW9tx';
+    const user = await userRegisterModel.create({ email, password: await bcrypt.hash(password, 10) });
+    const cookie = cookieOf(await api('auth/session', 'POST', { email, password }));
+    const bank = await (await api('banks', 'POST', { name: 'Legacy Bank' }, cookie)).json();
+
+    const rows = [
+        { sourceRowId: 'p1-r1', amountDate: '2026-01-02', description: 'Legacy credit', amountType: 'Credit', amount: 500.25 },
+        { sourceRowId: 'p1-r2', amountDate: '2026-01-03', description: 'Legacy debit', amountType: 'Debit', amount: 100.25 },
+    ];
+    const hash = '9'.repeat(64);
+    const confirm = await api('transactions/imports', 'POST', {
+        bankId: bank._id, statementHash: hash, parserId: 'hdfc-text', parserVersion: '1', currency: 'INR',
+        requestId: crypto.randomUUID(), rows,
+    }, cookie);
+    assert.equal(confirm.status, 201);
+
+    // Strip currency/amountMinor fields to simulate pre-migration legacy MongoDB documents.
+    await bankModel.collection.updateOne({ _id: new mongoose.Types.ObjectId(bank._id) }, { $unset: { currency: '' } });
+    await userAmountModel.collection.updateMany({ user: user._id }, { $unset: { currency: '', amountMinor: '' } });
+
+    const beforeAudit = await auditCurrencyTotals(user._id);
+    assert.equal(beforeAudit.banksMissingCurrency, 1);
+    assert.equal(beforeAudit.amountsMissingFields, 2);
+    assert.equal(beforeAudit.byCurrency.INR.netMinor, '40000');
+
+    // Simulate an interrupted migration stopping after 1 batch, then resume to completion.
+    const firstPass = await migrateLegacyCurrencyData({ userId: user._id, batchSize: 1, stopAfterBatches: 1 });
+    assert.equal(firstPass.completed, false);
+    assert.equal(firstPass.batchesProcessed, 1);
+
+    const resumed = await migrateLegacyCurrencyData({ userId: user._id, batchSize: 1 });
+    assert.equal(resumed.completed, true);
+
+    const afterAudit = await auditCurrencyTotals(user._id);
+    assert.equal(afterAudit.banksMissingCurrency, 0);
+    assert.equal(afterAudit.amountsMissingFields, 0);
+    assert.deepEqual(afterAudit.byCurrency, beforeAudit.byCurrency);
+
+    // Replaying the historical INR statement still recognizes all rows as already imported.
+    const replay = await (await api('transactions/imports/preview', 'POST', {
+        bankId: bank._id, statementHash: hash, parserId: 'hdfc-text', parserVersion: '1', currency: 'INR', rows,
+    }, cookie)).json();
+    assert.equal(replay.summary.alreadyImported, 2);
+
+    // Rollback restores legacy schema state on backfilled docs while preserving totals on read.
+    const rolledBack = await rollbackCurrencyMigration(user._id);
+    assert.equal(rolledBack.banksRolledBack, 1);
+    assert.equal(rolledBack.amountsRolledBack, 2);
+    const rollbackAudit = await auditCurrencyTotals(user._id);
+    assert.equal(rollbackAudit.banksMissingCurrency, 1);
+    assert.equal(rollbackAudit.amountsMissingFields, 2);
+    assert.deepEqual(rollbackAudit.byCurrency, beforeAudit.byCurrency);
 });

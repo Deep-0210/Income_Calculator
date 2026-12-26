@@ -569,3 +569,71 @@ test('restores pending email verification after a reload and resends without ask
     await screen.findByRole('heading', { name: 'Create your account' });
     expect(window.sessionStorage.getItem('income-calculator-pending-registration')).toBeNull();
 });
+
+test('groups multi-currency balances separately and locks transaction currency to the chosen bank', async () => {
+    window.history.replaceState({}, '', '/dashboard');
+    const inrBank = { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', name: 'HDFC', currency: 'INR' };
+    const usdBank = { _id: 'bbbbbbbbbbbbbbbbbbbbbbbb', name: 'US Checking', currency: 'USD' };
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+        const path = new URL(url, window.location.origin).pathname;
+        if (path === '/api/v1/auth/session') return json({ name: 'Test User', email: 'user@example.com' });
+        if (path === '/api/v1/banks' && options?.method === 'GET') return json([inrBank, usdBank]);
+        if (path === '/api/v1/transactions' && options?.method === 'POST') return json({ Message: 'Created' }, 201);
+        if (path === '/api/v1/transactions' && options?.method === 'GET') {
+            return json({
+                ...emptyAmounts,
+                totalCount: 2,
+                UserAllDAta: [
+                    { _id: '111111111111111111111111', amount: 10000, currency: 'INR', amountMinor: '1000000', amountType: 'Credit', bankId: inrBank._id, bankName: 'HDFC', date: '2026-02-01', description: 'INR Retainer' },
+                    { _id: '222222222222222222222222', amount: 150, currency: 'USD', amountMinor: '15000', amountType: 'Credit', bankId: usdBank._id, bankName: 'US Checking', date: '2026-02-02', description: 'USD Payout' },
+                ],
+                currencySummaries: [
+                    { currency: 'INR', periodCreditMinor: '1000000', periodDebitMinor: '0', periodNetMinor: '1000000', filteredTotalCreditMinor: '1000000', filteredTotalDebitMinor: '0', filteredNetMinor: '1000000', periodCredit: 10000, periodDebit: 0, periodNet: 10000, credit: 10000, debit: 0, net: 10000 },
+                    { currency: 'USD', periodCreditMinor: '15000', periodDebitMinor: '0', periodNetMinor: '15000', filteredTotalCreditMinor: '15000', filteredTotalDebitMinor: '0', filteredNetMinor: '15000', periodCredit: 150, periodDebit: 0, periodNet: 150, credit: 150, debit: 0, net: 150 },
+                ],
+                overallCurrencyTotals: [
+                    { currency: 'INR', creditMinor: '1000000', debitMinor: '0', netMinor: '1000000', credit: 10000, debit: 0, net: 10000 },
+                    { currency: 'USD', creditMinor: '15000', debitMinor: '0', netMinor: '15000', credit: 150, debit: 0, net: 150 },
+                ],
+            });
+        }
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+
+    const lifetimeGroup = await screen.findByRole('group', { name: 'Account lifetime totals' });
+    expect(within(lifetimeGroup).getByText('Total conclusion (INR)')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('+₹10,000.00 INR')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('Total conclusion (USD)')).toBeInTheDocument();
+    expect(within(lifetimeGroup).getByText('+$150.00 USD')).toBeInTheDocument();
+
+    const entryForm = screen.getByRole('button', { name: 'Add transaction' }).closest('form')!;
+    const bankSelect = screen.getByLabelText('Bank / account', { exact: false });
+    await waitFor(() => expect(bankSelect).toBeEnabled());
+    fireEvent.change(bankSelect, { target: { value: usdBank._id } });
+    const currencySelect = within(entryForm).getByLabelText('Currency', { exact: false });
+    expect(currencySelect).toBeDisabled();
+    expect(currencySelect).toHaveValue('USD');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Income' }));
+    fireEvent.change(screen.getByLabelText('Amount', { exact: true }), { target: { value: '45.25' } });
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-02-05' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringMatching(/\/api\/v1\/transactions$/),
+        expect.objectContaining({
+            method: 'POST',
+            body: JSON.stringify({
+                amount: 45.25,
+                currency: 'USD',
+                amountMinor: '4525',
+                amountType: 'Credit',
+                bankId: usdBank._id,
+                description: '',
+                amountDate: '2026-02-05',
+            }),
+        }),
+    ));
+});

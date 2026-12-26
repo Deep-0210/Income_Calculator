@@ -14,6 +14,7 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@mui/material": "^5.18.0",
+    "@tesseract.js-data/eng": "1.0.0",
     "@types/react-datepicker": "^6.2.0",
     "formik": "^2.4.6",
     "pdfjs-dist": "^6.5.438",
@@ -23,6 +24,8 @@
     "react-icons": "^5.5.0",
     "react-router-dom": "^7.18.8",
     "react-toastify": "^9.1.3",
+    "tesseract.js": "7.0.0",
+    "tesseract.js-core": "7.0.0",
     "yup": "^1.7.1"
   },
   "devDependencies": {

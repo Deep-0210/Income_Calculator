@@ -1,4 +1,5 @@
 import { PositionedText } from '../../Components/Types/StatementImport';
+import { CurrencyCode, currencyExponent, DEFAULT_CURRENCY } from '../../Utils/currency';
 
 export type Line = { y: number; items: PositionedText[] };
 export const datePattern = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})$/;
@@ -31,25 +32,55 @@ export function isoDate(value: string) {
     return Number(fullYear) >= 1900 && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : '';
 }
 
-export function money(value: string, kind: 'Debit' | 'Credit' | 'balance'): number | undefined {
-    const input = value.replace(/^(?:INR|Rs\.?|₹)\s*/i, '').replace(/\s+/g, '').replace(/\((DR|CR)\)$/i, '$1');
-    const match = /^([+-]?)(\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.(\d{1,2}))?(DR|CR)?$/i.exec(input);
+const currencyPrefixPattern = /^(?:(?:INR|Rs\.?|₹|US\$|CA\$|A\$|S\$|[$€£¥]|USD|EUR|GBP|AED|SGD|AUD|CAD|CHF|JPY|KWD)\s*)+/i;
+const currencySuffixPattern = /\s*(?:INR|USD|EUR|GBP|AED|SGD|AUD|CAD|CHF|JPY|KWD|[€£¥$])$/i;
+
+export function money(
+    value: string,
+    kind: 'Debit' | 'Credit' | 'balance',
+    currency: CurrencyCode = DEFAULT_CURRENCY,
+): number | undefined {
+    const stripped = value
+        .replace(currencyPrefixPattern, '')
+        .replace(currencySuffixPattern, '')
+        .replace(/\s+/g, '')
+        .replace(/\((DR|CR)\)$/i, '$1');
+
+    // Support European format (`1.234,56` with dot grouping, or `12,50` with 1-2 decimal digits)
+    // while keeping standard comma-thousands numbers (`12,500`, `1,234.56`) unambiguous.
+    const euroMatch = /^([+-]?)(\d{1,3}(?:\.\d{3})+),(\d+)(DR|CR)?$/i.exec(stripped)
+        ?? /^([+-]?)(\d+),(\d{1,2})(DR|CR)?$/i.exec(stripped);
+    const stdMatch = /^([+-]?)(\d+|\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?:\.(\d+))?(DR|CR)?$/i.exec(stripped);
+    const match = euroMatch ?? stdMatch;
     if (!match) return;
-    const [, sign, integer, fraction = '', direction] = match;
+
+    const [, sign, rawInteger, fraction = '', direction] = match;
+    const exponent = currencyExponent(currency);
+    if (fraction.length > exponent) return;
+
+    const integer = euroMatch ? rawInteger.replace(/\./g, '') : rawInteger.replace(/,/g, '');
     const marker = direction?.toUpperCase();
     if ((kind === 'Debit' && marker === 'CR') || (kind === 'Credit' && (marker === 'DR' || sign === '-'))) return;
-    const amount = Number(integer.replace(/,/g, '')) * 100 + Number(fraction.padEnd(2, '0'));
+    const amount = Number(integer) * (10 ** exponent) + Number(fraction.padEnd(exponent, '0'));
     if (!Number.isSafeInteger(amount)) return;
     return kind === 'balance' && (marker === 'DR' || sign === '-') ? -amount : amount;
 }
 
 function currencyOf(lines: string[]): string | null {
-    const explicit = lines.map(line => /\b(?:account\s+)?currency\s*[:=-]?\s*([A-Z]{3})\b/i.exec(line)?.[1].toUpperCase()).find(Boolean);
+    const currencies = lines.flatMap(line => Array.from(line.matchAll(/\b(?:account\s+)?currency\s*[:=-]?\s*([A-Z]{3})\b/gi),
+        match => match[1].toUpperCase()));
+    const explicit = currencies.find(Boolean);
     if (explicit) return explicit;
-    const context = lines.filter(line => /\b(?:statement|balance|total\s+(?:withdrawals?|deposits?))\b/i.test(line)).join(' ');
-    const other = /\b(USD|EUR|GBP|AUD|CAD|JPY|AED|SGD|CHF|CNY|HKD|NZD)\b/.exec(context);
-    if (other) return other[1];
-    if (/[$€£¥]/u.test(context)) return 'foreign';
+    const context = lines.filter(line => /\b(?:statement|balance|amount|debit|credit|withdrawal|deposit|total\s+(?:withdrawals?|deposits?))\b/i.test(line)).join(' ');
+    const codeMatch = /\b(USD|EUR|GBP|AUD|CAD|JPY|AED|SGD|CHF|KWD|INR|CNY|HKD|NZD|SAR|QAR|ZAR|BHD|OMR)\b/.exec(context);
+    if (codeMatch) return codeMatch[1];
+    if (/\bCA\$/i.test(context)) return 'CAD';
+    if (/\bA\$/i.test(context)) return 'AUD';
+    if (/\bS\$/i.test(context)) return 'SGD';
+    if (/€/.test(context)) return 'EUR';
+    if (/£/.test(context)) return 'GBP';
+    if (/¥/.test(context)) return 'JPY';
+    if (/\$/.test(context)) return 'USD';
     return /\bINR\b|₹|\bRs\.(?=\s|\d)/i.test(context) ? 'INR' : null;
 }
 

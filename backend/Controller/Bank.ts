@@ -2,7 +2,10 @@ import { Request, Response } from 'express';
 import { Types } from 'mongoose';
 import { userAmountModel } from '../Models/Amount';
 import { bankModel } from '../Models/Bank';
+import { bankStatementMappingModel } from '../Models/BankStatementMapping';
+import { statementImportModel } from '../Models/StatementImport';
 import { statementImportLockModel } from '../Models/StatementImportLock';
+import { DEFAULT_CURRENCY, normalizeCurrency } from '../Utils/currency';
 import { isDuplicateKeyError, parseInput } from '../Utils/http';
 import { validateAmountId } from '../Validation/ValidateAddAmount';
 import { bankNameSchema, validateBank } from '../Validation/ValidateBank';
@@ -51,8 +54,12 @@ export async function listBanks(_req: Request, res: Response): Promise<void> {
     const user: Types.ObjectId = res.locals.userId;
     await linkLegacyBanks(user);
 
-    const banks = await bankModel.find({ user }).select('name').sort({ nameKey: 1 }).lean();
-    res.json(banks);
+    const banks = await bankModel.find({ user }).select('name currency').sort({ nameKey: 1 }).lean();
+    res.json(banks.map(bank => ({
+        _id: bank._id,
+        name: bank.name,
+        currency: normalizeCurrency(bank.currency),
+    })));
 }
 
 export async function createBank(req: Request, res: Response): Promise<void> {
@@ -67,8 +74,9 @@ export async function createBank(req: Request, res: Response): Promise<void> {
             user,
             name: body.name,
             nameKey: body.name.toLowerCase(),
+            currency: body.currency ?? DEFAULT_CURRENCY,
         });
-        res.status(201).json({ _id: bank._id, name: bank.name });
+        res.status(201).json({ _id: bank._id, name: bank.name, currency: normalizeCurrency(bank.currency) });
     } catch (error) {
         if (!isDuplicateKeyError(error)) throw error;
         res.status(409).json({ Message: 'A bank with this name already exists.' });
@@ -88,11 +96,32 @@ export async function updateBank(req: Request, res: Response): Promise<void> {
     const user: Types.ObjectId = res.locals.userId;
     await linkLegacyBanks(user);
 
+    const existing = await bankModel.findOne({ _id: id, user }).select('currency').lean();
+    if (!existing) {
+        res.status(404).json({ Message: 'Bank not found.' });
+        return;
+    }
+
+    const nextCurrency = body.currency ?? DEFAULT_CURRENCY;
+    const currentCurrency = normalizeCurrency(existing.currency);
+    if (nextCurrency !== currentCurrency) {
+        const [hasTransactions, hasImports] = await Promise.all([
+            userAmountModel.exists({ user, bankId: id }),
+            statementImportModel.exists({ user, bankId: id }),
+        ]);
+        if (hasTransactions || hasImports) {
+            res.status(409).json({
+                Message: 'Bank currency cannot be changed after transactions or statement imports exist for this bank.',
+            });
+            return;
+        }
+    }
+
     let updated;
     try {
         updated = await bankModel.findOneAndUpdate(
             { _id: id, user },
-            { $set: { name: body.name, nameKey: body.name.toLowerCase() } },
+            { $set: { name: body.name, nameKey: body.name.toLowerCase(), currency: nextCurrency } },
             { returnDocument: 'after', runValidators: true },
         );
     } catch (error) {
@@ -112,7 +141,7 @@ export async function updateBank(req: Request, res: Response): Promise<void> {
         { timestamps: false },
     );
 
-    res.json({ _id: updated._id, name: updated.name });
+    res.json({ _id: updated._id, name: updated.name, currency: normalizeCurrency(updated.currency) });
 }
 
 export async function deleteBank(req: Request, res: Response): Promise<void> {
@@ -147,6 +176,7 @@ export async function deleteBank(req: Request, res: Response): Promise<void> {
         { $set: { bankId: null, bankName: '' } },
         { timestamps: false },
     );
+    await bankStatementMappingModel.deleteMany({ user, bankId: id });
 
     res.json({ Message: 'Bank deleted.' });
 }

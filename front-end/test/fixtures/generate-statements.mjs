@@ -17,7 +17,7 @@ const expected = [
 
 const columns = [42, 112, 282, 370, 448, 523];
 const money = amount => (amount / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const escape = value => value.replace(/[\\()]/g, '\\$&');
+const escape = value => value.replace(/[\\()]/g, '\\$&').replace(/£/g, '\\243');
 const text = (x, y, value) => value ? `BT /F1 10 Tf 1 0 0 1 ${x} ${y} Tm (${escape(value)}) Tj ET\n` : '';
 
 function generatePdf(pages) {
@@ -43,7 +43,7 @@ function generatePdf(pages) {
     return pdf;
 }
 
-function statement(groups, { skipSource = '', currency = 'INR' } = {}) {
+function statement(groups, { skipSource = '', currency = 'INR', spacedDatesPage = 0 } = {}) {
     let running = 1_000_000;
     let credits = 0;
     let debits = 0;
@@ -64,7 +64,7 @@ function statement(groups, { skipSource = '', currency = 'INR' } = {}) {
             debits += debit;
             running += credit - debit;
             if (row.sourceRowId === skipSource) continue;
-            const date = row.amountDate.split('-').reverse().join('/');
+            const date = row.amountDate.split('-').reverse().join(page + 1 === spacedDatesPage ? '/ ' : '/');
             const narration = row.reference === 'SYN-001' ? 'Customer payment' : row.description;
             pdf += [date, narration, row.reference, debit ? money(debit) : '', credit ? money(credit) : '', money(running)]
                 .map((value, index) => text(columns[index], y, value)).join('');
@@ -93,6 +93,9 @@ writeFileSync(resolve(directory, 'statement-100-rows.pdf'), statement(large));
 writeFileSync(resolve(directory, 'statement-missing-debit.pdf'), statement(golden, { skipSource: 'p1-r2' }));
 writeFileSync(resolve(directory, 'statement-currency-unknown.pdf'), statement(golden, { currency: '' }));
 writeFileSync(resolve(directory, 'statement-currency-usd.pdf'), statement(golden, { currency: 'USD' }));
+writeFileSync(resolve(directory, 'statement-manual-recovery.pdf'), statement([
+    expected.slice(0, 3), expected.slice(3, 4), expected.slice(4),
+], { spacedDatesPage: 2 }));
 writeFileSync(resolve(directory, 'statement-synthetic.expected.json'), JSON.stringify(expected, null, 2) + '\n');
 
 const savingsHeaders = () => text(42, 640, 'Date') + text(96, 648, 'Transaction') + text(116, 632, 'Id')
@@ -125,8 +128,97 @@ writeFileSync(resolve(directory, 'statement-generic-columns.pdf'), generatePdf([
     + text(520, 30, 'Page 1 of 1'),
 ]));
 
+const markedColumns = [42, 116, 259, 326, 391, 462, 527, 571];
+const markedLine = (y, values) => values.map((value, index) => text(markedColumns[index], y, value)).join('');
+writeFileSync(resolve(directory, 'statement-marked-table.pdf'), generatePdf([
+    text(42, 746, 'Synthetic account statement') + text(42, 727, 'Currency: INR')
+    + markedLine(614, ['Booked', 'Activity details', 'Outgoing', 'Incoming', 'Ledger', 'Date', 'Details', 'Debit'])
+    + markedLine(588, ['01/02/2026', 'Product receipt', '', '1200.50', '3200.50', '01/02/2026', 'Paper', '19.00'])
+    + markedLine(564, ['02/02/2026', 'Office expense', '75.50', '', '3125.00', '02/02/2026', 'Pencils', '6.00']),
+    text(42, 746, 'Synthetic account statement / continued')
+    + markedLine(588, ['03/02/2026', 'Second receipt', '', '150.00', '3275.00', '03/02/2026', 'Stamps', '14.00'])
+    + markedLine(564, ['04/02/2026', 'Delivery expense', '25.00', '', '3250.00', '04/02/2026', 'Folders', '9.00']),
+]));
+
 const encrypt = spawnSync(process.env.STATEMENT_QPDF || 'qpdf', [
     '--encrypt', 'Statement-QA-123', 'FixtureOwner-QA-123', '256', '--', basic, resolve(directory, 'statement-synthetic-protected.pdf'),
 ], { stdio: 'inherit', windowsHide: true });
 if (encrypt.error?.code === 'ENOENT') console.warn('qpdf is unavailable. Generated the unprotected fixtures.');
 else if (encrypt.error || encrypt.status !== 0) throw encrypt.error ?? new Error('Could not generate the protected fixture.');
+
+// Additional synthetic regional and multi-currency bank-layout fixtures for coverage matrix.
+const drcrCols = [36, 118, 200, 355, 435, 490];
+const drcrLine = (y, parts) => parts.map((part, idx) => text(drcrCols[idx], y, part)).join('');
+writeFileSync(resolve(directory, 'statement-regional-drcr-inr.pdf'), generatePdf([
+    text(36, 748, 'Synthetic Regional Bank Statement') + text(36, 728, 'Currency: INR')
+    + drcrLine(680, ['Posting Date', 'Value Date', 'Particulars', 'Amount', 'Dr/Cr', 'Balance'])
+    + drcrLine(656, ['01-Dec-2026', '01-Dec-2026', 'Opening settle credit', '2,500.00', 'CR', '12,500.00'])
+    + drcrLine(636, ['02-Dec-2026', '02-Dec-2026', 'Utility debit', '450.50', 'DR', '12,049.50'])
+    + drcrLine(616, ['03-Dec-2026', '03-Dec-2026', 'Merchant refund', '200.00', 'CR', '12,249.50'])
+    + text(36, 30, 'Page 1 of 1'),
+]));
+
+const signedUsdCols = [36, 128, 360, 480];
+const signedUsdLine = (y, parts) => parts.map((part, idx) => text(signedUsdCols[idx], y, part)).join('');
+writeFileSync(resolve(directory, 'statement-signed-usd.pdf'), generatePdf([
+    text(36, 748, 'Synthetic US Checking Statement') + text(36, 728, 'Currency: USD')
+    + signedUsdLine(680, ['Date', 'Memo', 'Signed Amount', 'Balance'])
+    + signedUsdLine(656, ['02/14/2026', 'Wire deposit', '+1,234.56', '$2,234.56'])
+    + signedUsdLine(636, ['02/15/2026', 'Card charge', '(45.50)', '$2,189.06'])
+    + signedUsdLine(616, ['02/16/2026', 'Service rebate', '10.94 Cr', '$2,200.00'])
+    + text(36, 30, 'Page 1 of 1'),
+]));
+
+const eurCols = [36, 125, 310, 405, 495];
+const eurLine = (y, parts) => parts.map((part, idx) => text(eurCols[idx], y, part)).join('');
+writeFileSync(resolve(directory, 'statement-european-eur.pdf'), generatePdf([
+    text(36, 748, 'Synthetic Eurozone Account Statement') + text(36, 728, 'Currency: EUR')
+    + eurLine(680, ['Date', 'Description', 'Debit', 'Credit', 'Balance'])
+    + eurLine(656, ['14.02.2026', 'Invoice payout', '', '1.234,56', '2.234,56'])
+    + eurLine(636, ['15.02.2026', 'Transfer fee', '34,56', '', '2.200,00'])
+    + text(36, 30, 'Page 1 of 1'),
+]));
+
+const jpyCols = [36, 130, 320, 415, 500];
+const jpyLine = (y, parts) => parts.map((part, idx) => text(jpyCols[idx], y, part)).join('');
+writeFileSync(resolve(directory, 'statement-zero-decimal-jpy.pdf'), generatePdf([
+    text(36, 748, 'Synthetic Tokyo Bank Statement') + text(36, 728, 'Currency: JPY')
+    + jpyLine(680, ['Date', 'Description', 'Withdrawal', 'Deposit', 'Balance'])
+    + jpyLine(656, ['2026/02/10', 'Salary credit', '', '12,500', '22,500'])
+    + jpyLine(636, ['2026/02/11', 'Transit card', '1,500', '', '21,000'])
+    + text(36, 30, 'Page 1 of 1'),
+]));
+
+const kwdCols = [36, 125, 315, 410, 495];
+const kwdLine = (y, parts) => parts.map((part, idx) => text(kwdCols[idx], y, part)).join('');
+writeFileSync(resolve(directory, 'statement-kwd-3decimals.pdf'), generatePdf([
+    text(36, 748, 'Synthetic Gulf Bank Statement') + text(36, 728, 'Currency: KWD')
+    + kwdLine(680, ['Date', 'Description', 'Debit', 'Credit', 'Balance'])
+    + kwdLine(656, ['2026-02-10', 'Retainer fee', '', '1,250.375', '2,250.375'])
+    + kwdLine(636, ['2026-02-11', 'Clearing charge', '0.125', '', '2,250.250'])
+    + text(36, 30, 'Page 1 of 1'),
+]));
+
+const revCols = [36, 125, 310, 405, 495];
+const revLine = (y, parts) => parts.map((part, idx) => text(revCols[idx], y, part)).join('');
+writeFileSync(resolve(directory, 'statement-reversed-order.pdf'), generatePdf([
+    text(36, 748, 'Synthetic Reverse-Order Statement') + text(36, 728, 'Currency: INR')
+    + revLine(680, ['Posting Date', 'Particulars', 'Debit', 'Credit', 'Balance'])
+    + revLine(656, ['24/12/2026', 'Latest credit', '', '500.00', '1,450.00'])
+    + revLine(636, ['23/12/2026', 'Mid debit', '150.00', '', '950.00'])
+    + text(36, 30, 'Page 1 of 2'),
+    text(36, 748, 'Synthetic Reverse-Order Statement (cont.)') + text(36, 728, 'Currency: INR')
+    + revLine(680, ['Posting Date', 'Particulars', 'Debit', 'Credit', 'Balance'])
+    + revLine(656, ['22/12/2026', 'Earlier credit', '', '100.00', '1,100.00'])
+    + text(36, 30, 'Page 2 of 2'),
+]));
+
+const gbpCols = [36, 125, 310, 405, 495];
+const gbpLine = (y, parts) => parts.map((part, idx) => text(gbpCols[idx], y, part)).join('');
+writeFileSync(resolve(directory, 'statement-gbp-moneyinout.pdf'), generatePdf([
+    text(36, 748, 'Synthetic UK Account Statement') + text(36, 728, 'Currency: GBP')
+    + gbpLine(680, ['Paid On', 'Payment Details', 'Money Out', 'Money In', 'Available Balance'])
+    + gbpLine(656, ['18/02/2026', 'Client settlement', '', '£1,200.50', '£2,200.50'])
+    + gbpLine(636, ['19/02/2026', 'Card purchase', '£45.25', '', '£2,155.25'])
+    + text(36, 30, 'Page 1 of 1'),
+]));

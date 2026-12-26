@@ -11,7 +11,8 @@ import { confirmEmailChange, startEmailChange } from '../Controller/EmailChange'
 import { confirmPasswordReset, startPasswordReset } from '../Controller/PasswordReset';
 import { getLogs } from '../Controller/logs';
 import { createBank, deleteBank, listBanks, updateBank } from '../Controller/Bank';
-import { createTransaction, deleteTransaction, listTransactions, updateTransaction } from '../Controller/AddAmount';
+import { deleteBankMapping, listBankMappings, replaceBankMapping, saveBankMapping } from '../Controller/BankMapping';
+import { createTransaction, deleteTransaction, getTransaction, listTransactions, updateTransaction } from '../Controller/AddAmount';
 import {
     confirmStatementImport,
     getStatementImport,
@@ -85,6 +86,12 @@ route.route('/banks')
 route.route('/banks/:id')
     .put(validateToken, updateBank)
     .delete(validateToken, deleteBank);
+route.route('/banks/:id/mappings')
+    .get(validateToken, listBankMappings)
+    .post(validateToken, saveBankMapping);
+route.route('/banks/:id/mappings/:mappingId')
+    .put(validateToken, replaceBankMapping)
+    .delete(validateToken, deleteBankMapping);
 
 // --- Statement Imports ---
 route.post('/transactions/imports/preview', validateToken, importPreviewLimit, previewStatementImport);
@@ -99,6 +106,7 @@ route.route('/transactions')
     .get(validateToken, listTransactions)
     .post(validateToken, createTransaction);
 route.route('/transactions/:id')
+    .get(validateToken, getTransaction)
     .put(validateToken, updateTransaction)
     .delete(validateToken, deleteTransaction);
 

@@ -4,6 +4,7 @@ import * as yup from 'yup';
 import { LuCheck, LuPencil, LuPlus, LuTrash2, LuX } from 'react-icons/lu';
 import { toast } from 'react-toastify';
 import { apiRequest, errorMessage } from '../Service/Service';
+import { CurrencyCode, DEFAULT_CURRENCY, isSupportedCurrency, normalizeCurrency, SUPPORTED_CURRENCIES } from '../Utils/currency';
 import { Bank, MessageResponse } from './Types/Type';
 
 const bankNameSchema = yup
@@ -26,6 +27,7 @@ export default function BankEditor({ banks, onAdded, onUpdated, onDeleted, onCan
 
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editName, setEditName] = useState('');
+    const [editCurrency, setEditCurrency] = useState<CurrencyCode>(DEFAULT_CURRENCY);
     const [editError, setEditError] = useState('');
     const [savingEdit, setSavingEdit] = useState(false);
 
@@ -43,15 +45,21 @@ export default function BankEditor({ banks, onAdded, onUpdated, onDeleted, onCan
     }, []);
 
     const addForm = useFormik({
-        initialValues: { name: '' },
+        initialValues: { name: '', currency: DEFAULT_CURRENCY as CurrencyCode },
         validateOnBlur: false,
-        validationSchema: yup.object({ name: bankNameSchema }),
+        validationSchema: yup.object({
+            name: bankNameSchema,
+            currency: yup.string().oneOf(SUPPORTED_CURRENCIES).required(),
+        }),
         onSubmit: async (values, { setStatus }) => {
             setStatus(undefined);
             try {
+                const body = values.currency === DEFAULT_CURRENCY
+                    ? { name: values.name.trim() }
+                    : { name: values.name.trim(), currency: values.currency };
                 const bank = await apiRequest<Bank>('banks', {
                     method: 'POST',
-                    body: { name: values.name.trim() },
+                    body,
                 });
                 onAdded(bank);
             } catch (error) {
@@ -74,6 +82,7 @@ export default function BankEditor({ banks, onAdded, onUpdated, onDeleted, onCan
         setDeleteError('');
         setEditingId(bank._id);
         setEditName(bank.name);
+        setEditCurrency(normalizeCurrency(bank.currency));
         setEditError('');
     }
 
@@ -92,9 +101,14 @@ export default function BankEditor({ banks, onAdded, onUpdated, onDeleted, onCan
         setSavingEdit(true);
         setEditError('');
         try {
+            const currentBank = banks.find(bank => bank._id === bankId);
+            const currentCurrency = normalizeCurrency(currentBank?.currency);
+            const body = editCurrency === currentCurrency
+                ? { name: validName }
+                : { name: validName, currency: editCurrency };
             const updated = await apiRequest<Bank>(`banks/${encodeURIComponent(bankId)}`, {
                 method: 'PUT',
-                body: { name: validName },
+                body,
             });
             onUpdated(updated);
             setEditingId(null);
@@ -182,6 +196,20 @@ export default function BankEditor({ banks, onAdded, onUpdated, onDeleted, onCan
                             aria-describedby={addNameError ? 'new-bank-error' : undefined}
                             {...addForm.getFieldProps('name')}
                         />
+                        <select
+                            id="new-bank-currency"
+                            aria-label="Bank currency"
+                            disabled={busy}
+                            className="dashboard-input dashboard-bank-currency-select"
+                            value={addForm.values.currency}
+                            onChange={event => {
+                                if (isSupportedCurrency(event.target.value)) {
+                                    void addForm.setFieldValue('currency', event.target.value);
+                                }
+                            }}
+                        >
+                            {SUPPORTED_CURRENCIES.map(code => <option key={code} value={code}>{code}</option>)}
+                        </select>
                         <button className="dashboard-primary" type="submit" disabled={busy}>
                             <LuPlus aria-hidden="true" />
                             {addForm.isSubmitting ? 'Adding...' : 'Save bank'}
@@ -227,6 +255,20 @@ export default function BankEditor({ banks, onAdded, onUpdated, onDeleted, onCan
                                                     setEditError('');
                                                 }}
                                             />
+                                            <select
+                                                aria-label="Edit bank currency"
+                                                disabled={busy}
+                                                className="dashboard-input dashboard-bank-currency-select"
+                                                value={editCurrency}
+                                                onChange={event => {
+                                                    if (isSupportedCurrency(event.target.value)) {
+                                                        setEditCurrency(event.target.value);
+                                                        setEditError('');
+                                                    }
+                                                }}
+                                            >
+                                                {SUPPORTED_CURRENCIES.map(code => <option key={code} value={code}>{code}</option>)}
+                                            </select>
                                             <button type="submit" className="dashboard-primary" disabled={busy}>
                                                 <LuCheck aria-hidden="true" />
                                                 {savingEdit ? 'Saving...' : 'Save'}
@@ -276,7 +318,12 @@ export default function BankEditor({ banks, onAdded, onUpdated, onDeleted, onCan
                                     </div>
                                 ) : (
                                     <div className="dashboard-bank-row">
-                                        <span className="dashboard-bank-name">{bank.name}</span>
+                                        <span className="dashboard-bank-name">
+                                            {bank.name}
+                                            {bank.currency && bank.currency !== DEFAULT_CURRENCY && (
+                                                <small className="dashboard-bank-currency-tag">{bank.currency}</small>
+                                            )}
+                                        </span>
                                         <div className="dashboard-row-actions">
                                             <button
                                                 type="button"

@@ -337,3 +337,120 @@
     .import-footer .import-actions, .import-upload-actions { width: 100%; }
     .import-footer .dashboard-primary, .import-upload-actions .dashboard-primary { flex: 1 1 100%; }
 }
+.import-page-list {
+    display: grid;
+    gap: 0.75rem;
+    list-style: none;
+    margin: 0.75rem 0 0;
+    padding: 0;
+}
+
+.import-page-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    border-top: 1px solid var(--app-divider);
+    padding: 0.75rem 0;
+}
+
+.import-page-list small {
+    display: block;
+}
+
+.import-source-page {
+    overflow: auto;
+    max-height: 62vh;
+    margin-block: 0.75rem;
+}
+
+.import-source-page canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.import-page-image {
+    position: relative;
+}
+
+.import-source-page[data-zoomed='true'] .import-page-image {
+    width: max(100%, 760px);
+}
+
+.import-source-page[data-entering-row='true'] {
+    max-height: 210px;
+}
+
+.import-pick-surface {
+    position: absolute;
+    inset: 0;
+    border: 0;
+    background: transparent;
+    cursor: crosshair;
+}
+
+.import-source-marker {
+    position: absolute;
+    width: 1rem;
+    height: 1rem;
+    border: 2px solid #075985;
+    border-radius: 50%;
+    background: #fff8;
+    box-shadow: 0 0 0 1px #fff;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+.import-table-rectangle,
+.import-table-header-line {
+    position: absolute;
+    pointer-events: none;
+}
+
+.import-table-rectangle {
+    border: 2px solid #075985;
+    background-color: rgb(14 165 233 / 14%);
+}
+
+.import-table-header-line {
+    border-top: 2px solid #075985;
+    box-shadow: 0 1px #fff;
+}
+
+.import-saved-mappings,
+.import-saved-mapping-card {
+    display: grid;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-surface);
+}
+
+.import-saved-mappings summary {
+    cursor: pointer;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+.import-saved-mapping-card h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+}
+
+.import-saved-mapping-card p {
+    margin: 0;
+    color: var(--app-muted);
+    font-size: 0.875rem;
+}
+
+.import-saved-notice {
+    padding: 10px 12px;
+    border: 1px solid color-mix(in srgb, var(--dashboard-income) 40%, var(--app-divider));
+    border-radius: 10px;
+    background: var(--app-surface);
+    color: var(--app-text);
+    font-size: 0.875rem;
+}

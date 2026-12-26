@@ -3,6 +3,14 @@ import { Types } from 'mongoose';
 import { userAmountModel } from '../Models/Amount';
 import { bankModel } from '../Models/Bank';
 import { amountFields, resolveBank } from '../Service/TransactionFields';
+import {
+    CurrencyCode,
+    DEFAULT_CURRENCY,
+    fromMinorUnits,
+    normalizeCurrency,
+    resolveMajorAndMinorAmount,
+    toMinorUnitString,
+} from '../Utils/currency';
 import { parseInput } from '../Utils/http';
 import { validateAmount, validateAmountId, validatePagination } from '../Validation/ValidateAddAmount';
 import { linkLegacyBanks } from './Bank';
@@ -19,6 +27,14 @@ async function resolveBankFilter(
     const bank = await bankModel.findOne({ _id: bankId, user }).select('_id').lean();
     if (!bank) return { ok: false };
     return { ok: true, value: bank._id };
+}
+
+function currencyFilterCriteria(currency?: CurrencyCode) {
+    if (!currency) return {};
+    if (currency === DEFAULT_CURRENCY) {
+        return { $or: [{ currency: DEFAULT_CURRENCY }, { currency: { $exists: false } }, { currency: null }] };
+    }
+    return { currency };
 }
 
 function buildPeriodCriteria(params: { month?: number; year?: number; from?: string; to?: string }) {
@@ -41,20 +57,101 @@ function buildPeriodCriteria(params: { month?: number; year?: number; from?: str
     return { queryFilter: {}, aggregateCondition: true };
 }
 
+interface CurrencyAggBucket {
+    _id: { currency: CurrencyCode; amountType: 'Debit' | 'Credit' };
+    totalMinor: number;
+    monthlyMinor: number;
+}
+
+const minorUnitExpression = {
+    $cond: [
+        { $and: [{ $ne: ['$amountMinor', null] }, { $ne: [{ $type: '$amountMinor' }, 'missing'] }] },
+        { $toLong: '$amountMinor' },
+        { $toLong: { $round: [{ $multiply: [{ $toDouble: '$amount' }, 100] }, 0] } },
+    ],
+};
+
+function groupByCurrency(rows: CurrencyAggBucket[]) {
+    const byCurrency = new Map<CurrencyCode, {
+        periodCreditMinor: number;
+        periodDebitMinor: number;
+        totalCreditMinor: number;
+        totalDebitMinor: number;
+    }>();
+
+    for (const row of rows) {
+        const currency = normalizeCurrency(row._id.currency);
+        const bucket = byCurrency.get(currency) ?? {
+            periodCreditMinor: 0,
+            periodDebitMinor: 0,
+            totalCreditMinor: 0,
+            totalDebitMinor: 0,
+        };
+        if (row._id.amountType === 'Credit') {
+            bucket.totalCreditMinor += row.totalMinor;
+            bucket.periodCreditMinor += row.monthlyMinor;
+        } else {
+            bucket.totalDebitMinor += row.totalMinor;
+            bucket.periodDebitMinor += row.monthlyMinor;
+        }
+        byCurrency.set(currency, bucket);
+    }
+
+    return [...byCurrency.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currency, bucket]) => {
+            const periodNetMinor = bucket.periodCreditMinor - bucket.periodDebitMinor;
+            const totalNetMinor = bucket.totalCreditMinor - bucket.totalDebitMinor;
+            return {
+                currency,
+                periodCreditMinor: String(bucket.periodCreditMinor),
+                periodDebitMinor: String(bucket.periodDebitMinor),
+                periodNetMinor: String(periodNetMinor),
+                filteredTotalCreditMinor: String(bucket.totalCreditMinor),
+                filteredTotalDebitMinor: String(bucket.totalDebitMinor),
+                filteredNetMinor: String(totalNetMinor),
+                periodCredit: fromMinorUnits(bucket.periodCreditMinor, currency),
+                periodDebit: fromMinorUnits(bucket.periodDebitMinor, currency),
+                periodNet: fromMinorUnits(periodNetMinor, currency),
+                credit: fromMinorUnits(bucket.totalCreditMinor, currency),
+                debit: fromMinorUnits(bucket.totalDebitMinor, currency),
+                net: fromMinorUnits(totalNetMinor, currency),
+            };
+        });
+}
+
 export async function createTransaction(req: Request, res: Response): Promise<void> {
     const value = parseInput(validateAmount, req.body, res);
     if (!value) return;
 
-    const bank = await resolveBank(value.bankId ?? null, res.locals.userId);
-    if (!bank) {
+    const resolvedBank = await resolveBank(value.bankId ?? null, res.locals.userId);
+    if (!resolvedBank) {
         res.status(400).json({ Message: 'Select a bank from your saved banks.' });
+        return;
+    }
+
+    if (resolvedBank.bankCurrency && value.currency && value.currency !== resolvedBank.bankCurrency) {
+        res.status(400).json({
+            Message: `Transaction currency must match the selected bank account currency (${resolvedBank.bankCurrency}).`,
+        });
+        return;
+    }
+
+    const currency = resolvedBank.bankCurrency ?? value.currency ?? DEFAULT_CURRENCY;
+    const amounts = resolveMajorAndMinorAmount({
+        amount: value.amount,
+        amountMinor: value.amountMinor,
+        currency,
+    });
+    if (amounts.error || amounts.amount === undefined) {
+        res.status(400).json({ Message: amounts.error ?? 'Invalid amount.' });
         return;
     }
 
     await userAmountModel.create({
         user: res.locals.userId,
-        ...amountFields(value),
-        ...bank,
+        ...amountFields({ ...value, amount: amounts.amount, amountMinor: amounts.amountMinor }, currency),
+        ...resolvedBank.bankFields,
     });
     res.status(201).json({ Message: 'Data Added Successfully' });
 }
@@ -72,74 +169,112 @@ export async function listTransactions(req: Request, res: Response): Promise<voi
         return;
     }
 
-    const { page, limit, amountType, search } = query;
+    const { page, limit, amountType, search, currency: currencyFilter } = query;
     const baseFilter = {
         user,
         amountType: amountType ?? { $in: ['Debit', 'Credit'] as const },
         ...(bankSelection.value !== undefined ? { bankId: bankSelection.value } : {}),
         ...(search ? { description: new RegExp(escapeRegex(search), 'i') } : {}),
+        ...currencyFilterCriteria(currencyFilter),
     };
 
     const { queryFilter, aggregateCondition } = buildPeriodCriteria(query);
     const filter = { ...baseFilter, ...queryFilter };
 
-    const [entries, count, totals, overallTotals] = await Promise.all([
+    const [entries, count, filteredCurrencyRows, overallCurrencyRows] = await Promise.all([
         userAmountModel
             .find(filter)
-            .select('amount amountType bankId bankName description date')
+            .select('amount currency amountMinor amountType bankId bankName description date')
             .sort({ date: -1, _id: -1 })
             .skip((page - 1) * limit)
             .limit(limit)
             .lean(),
         userAmountModel.countDocuments(filter),
-        userAmountModel.aggregate<{ _id: 'Debit' | 'Credit'; total: number; monthly: number }>([
+        userAmountModel.aggregate<CurrencyAggBucket>([
             { $match: baseFilter },
             {
                 $group: {
-                    _id: '$amountType',
-                    total: { $sum: { $toDecimal: '$amount' } },
-                    monthly: { $sum: { $cond: [aggregateCondition, { $toDecimal: '$amount' }, 0] } },
-                },
-            },
-            {
-                $project: {
-                    total: { $toDouble: { $round: ['$total', 2] } },
-                    monthly: { $toDouble: { $round: ['$monthly', 2] } },
+                    _id: {
+                        currency: { $ifNull: ['$currency', DEFAULT_CURRENCY] },
+                        amountType: '$amountType',
+                    },
+                    totalMinor: { $sum: minorUnitExpression },
+                    monthlyMinor: { $sum: { $cond: [aggregateCondition, minorUnitExpression, 0] } },
                 },
             },
         ]),
-        // Lifetime totals across all entries for this user, ignoring bank, type, search, and date filters.
-        userAmountModel.aggregate<{ _id: 'Debit' | 'Credit'; total: number }>([
+        userAmountModel.aggregate<CurrencyAggBucket>([
             { $match: { user } },
             {
                 $group: {
-                    _id: '$amountType',
-                    total: { $sum: { $toDecimal: '$amount' } },
-                },
-            },
-            {
-                $project: {
-                    total: { $toDouble: { $round: ['$total', 2] } },
+                    _id: {
+                        currency: { $ifNull: ['$currency', DEFAULT_CURRENCY] },
+                        amountType: '$amountType',
+                    },
+                    totalMinor: { $sum: minorUnitExpression },
+                    monthlyMinor: { $sum: minorUnitExpression },
                 },
             },
         ]),
     ]);
 
-    const debit = totals.find(total => total._id === 'Debit');
-    const credit = totals.find(total => total._id === 'Credit');
-    const overallDebit = overallTotals.find(total => total._id === 'Debit');
-    const overallCredit = overallTotals.find(total => total._id === 'Credit');
+    const currencySummaries = groupByCurrency(filteredCurrencyRows);
+    const overallCurrencyTotals = groupByCurrency(overallCurrencyRows).map(item => ({
+        currency: item.currency,
+        creditMinor: item.filteredTotalCreditMinor,
+        debitMinor: item.filteredTotalDebitMinor,
+        netMinor: item.filteredNetMinor,
+        credit: item.credit,
+        debit: item.debit,
+        net: item.net,
+    }));
+
+    const primaryFiltered = currencySummaries.find(c => c.currency === DEFAULT_CURRENCY)
+        ?? (currencySummaries.length === 1 ? currencySummaries[0] : undefined);
+    const primaryOverall = overallCurrencyTotals.find(c => c.currency === DEFAULT_CURRENCY)
+        ?? (overallCurrencyTotals.length === 1 ? overallCurrencyTotals[0] : undefined);
+
+    const normalizedEntries = entries.map(entry => {
+        const currency = normalizeCurrency(entry.currency);
+        return {
+            ...entry,
+            currency,
+            amountMinor: entry.amountMinor ?? toMinorUnitString(entry.amount, currency),
+        };
+    });
 
     res.json({
-        DebitData: [{ totalDebitAmount: debit?.monthly ?? 0 }],
-        CreditData: [{ totalCreditAmount: credit?.monthly ?? 0 }],
-        UserAllDAta: entries,
+        DebitData: [{ totalDebitAmount: primaryFiltered?.periodDebit ?? 0 }],
+        CreditData: [{ totalCreditAmount: primaryFiltered?.periodCredit ?? 0 }],
+        UserAllDAta: normalizedEntries,
         length: Math.ceil(count / limit),
         totalCount: count,
-        userTotalDebit: [{ totalDebitAmount: debit?.total ?? 0 }],
-        userTotalCredit: [{ totalCreditAmount: credit?.total ?? 0 }],
-        overallTotalDebit: overallDebit?.total ?? 0,
-        overallTotalCredit: overallCredit?.total ?? 0,
+        userTotalDebit: [{ totalDebitAmount: primaryFiltered?.debit ?? 0 }],
+        userTotalCredit: [{ totalCreditAmount: primaryFiltered?.credit ?? 0 }],
+        overallTotalDebit: primaryOverall?.debit ?? 0,
+        overallTotalCredit: primaryOverall?.credit ?? 0,
+        currencySummaries,
+        overallCurrencyTotals,
+    });
+}
+
+export async function getTransaction(req: Request, res: Response): Promise<void> {
+    const { error, value: id } = validateAmountId(req.params.id);
+    if (error) {
+        res.status(400).json({ Message: 'Invalid record ID.' });
+        return;
+    }
+    const transaction = await userAmountModel.findOne({ _id: id, user: res.locals.userId })
+        .select('amount currency amountMinor amountType bankId bankName description date').lean();
+    if (!transaction) {
+        res.status(404).json({ Message: 'Record not found.' });
+        return;
+    }
+    const currency = normalizeCurrency(transaction.currency);
+    res.json({
+        ...transaction,
+        currency,
+        amountMinor: transaction.amountMinor ?? toMinorUnitString(transaction.amount, currency),
     });
 }
 
@@ -153,15 +288,39 @@ export async function updateTransaction(req: Request, res: Response): Promise<vo
     const value = parseInput(validateAmount, req.body, res);
     if (!value) return;
 
-    const bank = await resolveBank(value.bankId, res.locals.userId);
-    if (!bank) {
+    const resolvedBank = await resolveBank(value.bankId, res.locals.userId);
+    if (!resolvedBank) {
         res.status(400).json({ Message: 'Select a bank from your saved banks.' });
+        return;
+    }
+
+    if (resolvedBank.bankCurrency && value.currency && value.currency !== resolvedBank.bankCurrency) {
+        res.status(400).json({
+            Message: `Transaction currency must match the selected bank account currency (${resolvedBank.bankCurrency}).`,
+        });
+        return;
+    }
+
+    const currency: CurrencyCode = resolvedBank.bankCurrency ?? value.currency ?? DEFAULT_CURRENCY;
+
+    const amounts = resolveMajorAndMinorAmount({
+        amount: value.amount,
+        amountMinor: value.amountMinor,
+        currency,
+    });
+    if (amounts.error || amounts.amount === undefined) {
+        res.status(400).json({ Message: amounts.error ?? 'Invalid amount.' });
         return;
     }
 
     const result = await userAmountModel.updateOne(
         { _id: id, user: res.locals.userId },
-        { $set: { ...amountFields(value), ...bank } },
+        {
+            $set: {
+                ...amountFields({ ...value, amount: amounts.amount, amountMinor: amounts.amountMinor }, currency),
+                ...resolvedBank.bankFields,
+            },
+        },
         { runValidators: true },
     );
 

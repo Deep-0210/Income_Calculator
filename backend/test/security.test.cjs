@@ -24,6 +24,9 @@ const { sessionModel } = require('../dist/Models/Session');
 const { rateLimitModel } = require('../dist/Models/RateLimit');
 const { hashOtp, hashRegistrationToken } = require('../dist/Security/otp');
 const { validateAmount, validatePagination } = require('../dist/Validation/ValidateAddAmount');
+const { validateBank } = require('../dist/Validation/ValidateBank');
+const { validateBankMapping } = require('../dist/Validation/ValidateBankMapping');
+const { resolveMajorAndMinorAmount } = require('../dist/Utils/currency');
 const { validateSignUpUser, validateLogin, validateEmailChange } = require('../dist/Validation/SignUpValidation');
 
 const origin = 'http://localhost:3004';
@@ -244,4 +247,52 @@ test('logout revokes the server session and clears the cookie', async () => {
     assert.match(response.headers.get('set-cookie'), /income_session=;/);
     assert.equal((await request('auth/session')).status, 401);
     revoke.mock.restore();
+});
+
+test('validates structural bank mappings and rejects duplicate roles, invalid bounds, or sensitive fields', () => {
+    const valid = {
+        schemaVersion: '1',
+        parserId: 'generic-text-statement',
+        parserVersion: '1',
+        hasHeader: true,
+        columns: [
+            { role: 'date', x: 400, right: 1500 },
+            { role: 'description', x: 1800, right: 4500 },
+            { role: 'debit', x: 5200, right: 6600 },
+            { role: 'credit', x: 6900, right: 8300 },
+            { role: 'balance', x: 8500, right: 9600 },
+        ],
+        mapping: { mode: 'separate', dateOrder: 'day-first', date: 0, description: 1, debit: 2, credit: 3, balance: 4 },
+    };
+    assert.equal(validateBankMapping(valid).error, undefined);
+    for (const bad of [
+        { ...valid, schemaVersion: '2' },
+        { ...valid, parserId: 'hdfc-text' },
+        { ...valid, rawHeader: 'Booked' },
+        { ...valid, statementHash: 'a'.repeat(64) },
+        { ...valid, columns: [{ role: 'date', x: 400, right: 1500 }] },
+        { ...valid, columns: [{ ...valid.columns[0], label: 'Date' }, ...valid.columns.slice(1)] },
+        { ...valid, columns: [{ role: 'date', x: 400, right: 300 }, ...valid.columns.slice(1)] },
+        { ...valid, columns: [valid.columns[1], valid.columns[0], ...valid.columns.slice(2)] },
+        { ...valid, hasHeader: false },
+        { ...valid, mapping: { ...valid.mapping, debit: 1 } },
+        { ...valid, mapping: { ...valid.mapping, balance: 5 } },
+        { ...valid, mapping: { mode: 'separate', dateOrder: 'day-first', date: 0 } },
+        { ...valid, mapping: { mode: 'typed', dateOrder: 'day-first', date: 0, amount: 2 } },
+        { ...valid, mapping: { mode: 'signed', dateOrder: 'day-first', date: 0, amount: 2, direction: 3 } },
+    ]) {
+        assert.ok(validateBankMapping(bad).error);
+    }
+});
+
+test('validates multi-currency allowlist, exponents, and base-10 minor-unit serialization', () => {
+    assert.equal(validateBank({ name: 'USD Checking', currency: 'USD' }).error, undefined);
+    assert.ok(validateBank({ name: 'Invalid', currency: 'BTC' }).error);
+    assert.equal(validateAmount({ ...validAmount, currency: 'USD', amountMinor: '12345' }).error, undefined);
+    assert.equal(validateAmount({ amountType: 'Debit', amountDate: '2026-01-15', description: 'Tokyo', currency: 'JPY', amountMinor: '500' }).error, undefined);
+    assert.ok(validateAmount({ ...validAmount, amount: 12.34, currency: 'USD', amountMinor: '1235' }).error);
+    assert.ok(validateAmount({ ...validAmount, amount: 12.5, currency: 'JPY' }).error);
+    assert.equal(resolveMajorAndMinorAmount({ amount: 12.345, currency: 'KWD' }).amountMinor, '12345');
+    assert.ok(resolveMajorAndMinorAmount({ amount: 12.345, currency: 'USD' }).error);
+    assert.ok(resolveMajorAndMinorAmount({ amount: 12.5, currency: 'JPY' }).error);
 });

@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LuCheck, LuCircleAlert, LuSearch } from 'react-icons/lu';
+import { CurrencyCode, currencyExponent, fromMinorUnits, toMinorUnits } from '../Utils/currency';
 import { errorMessage } from '../Service/Service';
 import { maxRows, previewRows } from '../Service/StatementImport';
+import { reconcileReviewedRows, rowPage } from '../Service/StatementReview';
 import {
     ConfirmImportDialog,
     DuplicateReviewDialog,
@@ -19,18 +21,18 @@ const STATUS_LABELS = {
 
 export const inr = formatInr;
 
-function sumRows(rows: StatementRow[]) {
-    const [incomePaise, expensePaise] = rows.reduce(
+function sumRows(rows: StatementRow[], currency: CurrencyCode) {
+    const [incomeMinor, expenseMinor] = rows.reduce(
         ([credit, debit], row) => {
-            const paise = Math.round(row.amount * 100);
-            return row.amountType === 'Credit' ? [credit + paise, debit] : [credit, debit + paise];
+            const minor = toMinorUnits(row.amount, currency);
+            return row.amountType === 'Credit' ? [credit + minor, debit] : [credit, debit + minor];
         },
         [0, 0],
     );
     return {
-        income: incomePaise / 100,
-        expense: expensePaise / 100,
-        net: (incomePaise - expensePaise) / 100,
+        income: fromMinorUnits(incomeMinor, currency),
+        expense: fromMinorUnits(expenseMinor, currency),
+        net: fromMinorUnits(incomeMinor - expenseMinor, currency),
     };
 }
 
@@ -47,6 +49,12 @@ interface ReviewProps {
     bankName: string;
     refresh: number;
     locked: boolean;
+    pagesPending?: boolean;
+    excludedPages?: number[];
+    hasScannedPages?: boolean;
+    onOpenPage?: (page: number) => void;
+    onEditRecovered?: (row: StatementRow, runningPaise?: number) => void;
+    onRemoveRecovered?: (sourceRowId: string) => void;
     onConfirm: (rows: ConfirmedRow[], excluded: number) => void;
     onBack: () => void;
     onCancel: () => void;
@@ -58,11 +66,21 @@ export default function StatementImportReview({
     bankName,
     refresh,
     locked,
+    pagesPending,
+    excludedPages,
+    hasScannedPages,
+    onOpenPage,
+    onEditRecovered,
+    onRemoveRecovered,
     onConfirm,
     onBack,
     onCancel,
 }: ReviewProps) {
-    const [rows, setRows] = useState(statement.rows);
+    const [edited, setEdited] = useState<Map<string, StatementRow>>(new Map());
+    const rows = useMemo(() => edited.size ? statement.rows.map(row => edited.get(row.sourceRowId) ?? row) : statement.rows,
+        [statement.rows, edited]);
+    const review = useMemo(() => edited.size
+        ? reconcileReviewedRows(statement, rows, excludedPages ?? []) : statement, [statement, rows, edited, excludedPages]);
     const [preview, setPreview] = useState<Map<string, PreviewRow>>(new Map());
     const reviewed = useRef(new Map<string, PreviewRow>());
     const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -77,8 +95,11 @@ export default function StatementImportReview({
     const [editingRow, setEditingRow] = useState<StatementRow | null>(null);
     const [duplicateRow, setDuplicateRow] = useState<PreviewRow | null>(null);
     const [confirmOpen, setConfirmOpen] = useState(false);
-    const [reviewedDiscrepancy, setReviewedDiscrepancy] = useState(false);
-    const [confirmedCurrency, setConfirmedCurrency] = useState(statement.detectedCurrency === 'INR');
+    const [reviewedDiscrepancy, setReviewedDiscrepancy] = useState<ParsedStatement>();
+    const [reviewedScan, setReviewedScan] = useState<ParsedStatement>();
+    const [confirmedCurrencyFor, setConfirmedCurrencyFor] = useState<string>();
+    const currency = envelope.currency;
+    const confirmedCurrency = statement.detectedCurrency === currency || confirmedCurrencyFor === statement.statementHash;
 
     const heading = useRef<HTMLHeadingElement>(null);
     const lastVerifiedRows = useRef<StatementRow[]>([]);
@@ -104,20 +125,21 @@ export default function StatementImportReview({
                     if (controller.signal.aborted) return;
 
                     const previous = reviewed.current;
-                    const nextPreview = new Map(previous);
+                    const ids = new Set(rows.map(row => row.sourceRowId));
+                    const nextPreview = new Map([...previous].filter(([id]) => ids.has(id)));
                     for (const result of results) {
                         nextPreview.set(result.sourceRowId, result);
                     }
 
                     setSelected(current => {
-                        const selection = new Set(current);
+                        const selection = new Set([...current].filter(id => ids.has(id)));
                         for (const result of results) {
                             const before = previous.get(result.sourceRowId);
                             if (result.status === 'ready') {
                                 if (before?.status !== 'ready' && selection.size < maxRows) {
                                     selection.add(result.sourceRowId);
                                 }
-                            } else if (result.status !== 'possible_duplicate' || before?.matchHash !== result.matchHash) {
+                            } else if (result.sourceConflict || result.status !== 'possible_duplicate' || before?.matchHash !== result.matchHash) {
                                 selection.delete(result.sourceRowId);
                             }
                         }
@@ -163,27 +185,31 @@ export default function StatementImportReview({
     const shownPage = Math.min(page, totalPages);
     const visible = filtered.slice((shownPage - 1) * pageSize, shownPage * pageSize);
 
-    const selectedRows = rows.filter(row => selected.has(row.sourceRowId));
-    const totals = sumRows(selectedRows);
+    const blockedRows = new Set(review.issues.filter(issue => issue.blocksRow && issue.sourceRowId && !edited.has(issue.sourceRowId))
+        .map(issue => issue.sourceRowId));
+    const selectedRows = rows.filter(row => selected.has(row.sourceRowId) && !blockedRows.has(row.sourceRowId));
+    const totals = sumRows(selectedRows, currency);
     const possibleDuplicates = Array.from(preview.values()).filter(row => row.status === 'possible_duplicate').length;
-    const unreadable = statement.issues.filter(issue => issue.sourceRowId && !rows.some(row => row.sourceRowId === issue.sourceRowId));
+    const unreadable = review.issues.filter(issue => issue.sourceRowId && !rows.some(row => row.sourceRowId === issue.sourceRowId));
     const excluded = rows.length - selectedRows.length + unreadable.length;
 
-    const needsAcknowledgment = !statement.reconciled;
+    const needsAcknowledgment = !review.reconciled;
     const bankDigits = /(?:ending\s+(?:in\s+)?|\baccount\s+|[x*]{2,}\s*)(\d{4})\b/i.exec(bankName)?.[1];
     const bankMismatch = Boolean(statement.maskedAccountHint && bankDigits && statement.maskedAccountHint !== bankDigits);
 
     const canConfirm = !locked
         && !previewing
         && !error
+        && !pagesPending
         && selectedRows.length > 0
         && selectedRows.length <= maxRows
         && confirmedCurrency
-        && (!(needsAcknowledgment || bankMismatch) || reviewedDiscrepancy)
+        && (!hasScannedPages || reviewedScan === statement)
+        && (!(needsAcknowledgment || bankMismatch) || reviewedDiscrepancy === review)
         && selectedRows.every(row => {
             const result = preview.get(row.sourceRowId);
             return result?.status === 'ready'
-                || (result?.status === 'possible_duplicate' && acknowledged.get(row.sourceRowId) === result.matchHash);
+                || (result?.status === 'possible_duplicate' && !result.sourceConflict && acknowledged.get(row.sourceRowId) === result.matchHash);
         });
 
     const statementTotals = [
@@ -204,7 +230,7 @@ export default function StatementImportReview({
 
     function selectReadyRows() {
         const readyIds = rows
-            .filter(row => preview.get(row.sourceRowId)?.status === 'ready')
+            .filter(row => !blockedRows.has(row.sourceRowId) && preview.get(row.sourceRowId)?.status === 'ready')
             .slice(0, maxRows)
             .map(row => row.sourceRowId);
         setSelected(new Set(readyIds));
@@ -231,7 +257,7 @@ export default function StatementImportReview({
                         {statement.maskedAccountHint && ` · Account ending ${statement.maskedAccountHint}`}
                     </p>
                 </div>
-                {statement.reconciled && !bankMismatch ? (
+                {review.reconciled && !bankMismatch ? (
                     <span className="import-status" data-status="ready">
                         <LuCheck aria-hidden="true" />
                         {statement.parserId === 'hdfc-text' ? 'Statement totals reconciled' : 'Running balances reconciled'}
@@ -244,16 +270,24 @@ export default function StatementImportReview({
             </div>
 
             {statement.detectedCurrency ? (
-                <p>Currency: INR</p>
+                <p>Currency: {currency}</p>
             ) : (
                 <label className="import-check">
                     <input
                         type="checkbox"
                         checked={confirmedCurrency}
                         disabled={locked}
-                        onChange={event => setConfirmedCurrency(event.target.checked)}
+                        onChange={event => setConfirmedCurrencyFor(event.target.checked ? statement.statementHash : undefined)}
                     />{' '}
-                    This statement uses INR
+                    This statement uses {currency}
+                </label>
+            )}
+
+            {hasScannedPages && (
+                <label className="import-check">
+                    <input type="checkbox" checked={reviewedScan === statement} disabled={locked}
+                        onChange={event => setReviewedScan(event.target.checked ? statement : undefined)} />{' '}
+                    I checked the scanned transaction dates, amounts and directions
                 </label>
             )}
 
@@ -263,7 +297,7 @@ export default function StatementImportReview({
                     <dl className="import-totals">
                         {statementTotals.map(([label, value]) => (
                             value === undefined ? null : (
-                                <div key={label}><dt>{label}</dt><dd>{inr(value / 100)}</dd></div>
+                                <div key={label}><dt>{label}</dt><dd>{inr(value / (10 ** currencyExponent(currency)), currency)}</dd></div>
                             )
                         ))}
                     </dl>
@@ -272,11 +306,11 @@ export default function StatementImportReview({
 
             {(needsAcknowledgment || bankMismatch) && (
                 <div className="import-warning">
-                    <details open={statement.issues.length > 0}>
+                    <details open={review.issues.length > 0}>
                         <summary>Rows and statement totals needing review</summary>
                         {bankMismatch && <p>The selected bank label and the statement’s account ending differ.</p>}
                         <ul>
-                            {statement.issues.map((issue, index) => (
+                            {review.issues.map((issue, index) => (
                                 <li key={index}>
                                     Page {issue.page}{issue.sourceRowId ? ` · ${issue.sourceRowId}` : ''}: {issue.message}
                                     {issue.sourceExcerpt && <span className="import-excerpt">{issue.sourceExcerpt}</span>}
@@ -287,9 +321,9 @@ export default function StatementImportReview({
                     <label className="import-check">
                         <input
                             type="checkbox"
-                            checked={reviewedDiscrepancy}
+                            checked={reviewedDiscrepancy === review}
                             disabled={locked}
-                            onChange={event => setReviewedDiscrepancy(event.target.checked)}
+                            onChange={event => setReviewedDiscrepancy(event.target.checked ? review : undefined)}
                         />{' '}
                         I have reviewed the discrepancy
                     </label>
@@ -298,9 +332,9 @@ export default function StatementImportReview({
 
             <div className="import-metrics" aria-label="Selected transactions summary">
                 <div><span>Selected</span><strong>{selectedRows.length} / {rows.length}</strong></div>
-                <div><span>Income</span><strong>{inr(totals.income)}</strong></div>
-                <div><span>Expenses</span><strong>{inr(totals.expense)}</strong></div>
-                <div><span>Net</span><strong>{inr(totals.net)}</strong></div>
+                <div><span>Income</span><strong>{inr(totals.income, currency)}</strong></div>
+                <div><span>Expenses</span><strong>{inr(totals.expense, currency)}</strong></div>
+                <div><span>Net</span><strong>{inr(totals.net, currency)}</strong></div>
             </div>
 
             <div className="import-review-controls">
@@ -400,8 +434,11 @@ export default function StatementImportReview({
                             const status = result?.status;
                             const label = row.description || row.sourceRowId;
                             const isCredit = row.amountType === 'Credit';
-                            const canSelect = status === 'ready'
-                                || (status === 'possible_duplicate' && acknowledged.get(row.sourceRowId) === result?.matchHash);
+                            const needsRowReview = blockedRows.has(row.sourceRowId) && status !== 'already_imported';
+                            const sourcePage = rowPage(row.sourceRowId);
+                            const recovered = /-m/.test(row.sourceRowId);
+                            const canSelect = !needsRowReview && (status === 'ready'
+                                || (status === 'possible_duplicate' && !result?.sourceConflict && acknowledged.get(row.sourceRowId) === result?.matchHash));
 
                             return (
                                 <tr key={row.sourceRowId}>
@@ -409,7 +446,7 @@ export default function StatementImportReview({
                                         <input
                                             type="checkbox"
                                             aria-label={`Select ${label} (${row.sourceRowId})`}
-                                            checked={selected.has(row.sourceRowId)}
+                                            checked={!needsRowReview && selected.has(row.sourceRowId)}
                                             disabled={locked || previewing || !!error || !canSelect}
                                             onChange={event => toggleSelection(row.sourceRowId, event.target.checked)}
                                         />
@@ -418,21 +455,33 @@ export default function StatementImportReview({
                                     <td className="import-row-description">
                                         <strong>{row.description || 'No description'}</strong>
                                         {row.reference && <small>{row.reference}</small>}
+                                        {onOpenPage && <small>Page {sourcePage}</small>}
+                                        {recovered && <small>Recovered from PDF</small>}
                                     </td>
                                     <td className="import-row-kind">{isCredit ? 'Income' : 'Expense'}</td>
                                     <td
                                         className="import-row-amount dashboard-transaction-amount"
                                         data-type={isCredit ? 'income' : 'expense'}
                                     >
-                                        {isCredit ? '+' : '−'}{inr(row.amount)}
+                                        {isCredit ? '+' : '−'}{inr(row.amount, currency)}
                                     </td>
                                     <td className="import-row-status">
-                                        <span className="import-status" data-status={status}>
-                                            {status ? STATUS_LABELS[status] : 'Checking'}
+                                        <span className="import-status" data-status={needsRowReview ? 'possible_duplicate' : status}>
+                                            {needsRowReview ? 'Needs review' : status ? STATUS_LABELS[status] : 'Checking'}
                                         </span>
                                         {result?.issues.map(issue => <small key={issue.field}>{issue.message}</small>)}
                                     </td>
                                     <td className="import-row-actions">
+                                        {status === 'already_imported' && result?.transactionId && (
+                                            <a className="dashboard-text-action" href={`/dashboard?edit=${encodeURIComponent(result.transactionId)}`}
+                                                target="_blank" rel="noopener noreferrer">Edit saved transaction</a>
+                                        )}
+                                        {onOpenPage && (
+                                            <button type="button" className="dashboard-text-action" disabled={locked}
+                                                aria-label={`Open page ${sourcePage} for ${label}`} onClick={() => onOpenPage(sourcePage)}>
+                                                Source page
+                                            </button>
+                                        )}
                                         {status !== 'already_imported' && (
                                             <button
                                                 type="button"
@@ -448,10 +497,16 @@ export default function StatementImportReview({
                                             <button
                                                 type="button"
                                                 className="dashboard-text-action"
-                                                disabled={locked || previewing || !!error}
+                                                disabled={locked || previewing || !!error || needsRowReview}
                                                 onClick={() => setDuplicateRow(result)}
                                             >
                                                 Review duplicate
+                                            </button>
+                                        )}
+                                        {recovered && onRemoveRecovered && (
+                                            <button type="button" className="dashboard-text-action" disabled={locked}
+                                                aria-label={`Remove recovered row ${label}`} onClick={() => onRemoveRecovered(row.sourceRowId)}>
+                                                Remove row
                                             </button>
                                         )}
                                     </td>
@@ -521,10 +576,13 @@ export default function StatementImportReview({
             {editingRow && (
                 <RowEditorDialog
                     row={editingRow}
+                    currency={currency}
+                    runningPaise={statement.evidence?.[editingRow.sourceRowId]?.runningPaise}
                     onCancel={() => setEditingRow(null)}
-                    onSave={updated => {
+                    onSave={(updated, runningPaise) => {
                         setPreviewing(true);
-                        setRows(current => current.map(row => (row.sourceRowId === updated.sourceRowId ? updated : row)));
+                        if (onEditRecovered && /-m/.test(updated.sourceRowId)) onEditRecovered(updated, runningPaise);
+                        else setEdited(current => new Map(current).set(updated.sourceRowId, updated));
                         setEditingRow(null);
                     }}
                 />
@@ -539,6 +597,7 @@ export default function StatementImportReview({
                         setDuplicateRow(null);
                     }}
                     onKeepBoth={() => {
+                        if (duplicateRow.sourceConflict) return;
                         if (duplicateRow.matchHash) {
                             setAcknowledged(current => new Map(current).set(duplicateRow.sourceRowId, duplicateRow.matchHash!));
                         }
@@ -551,9 +610,11 @@ export default function StatementImportReview({
             {confirmOpen && (
                 <ConfirmImportDialog
                     bankName={bankName}
+                    currency={currency}
                     selectedCount={selectedRows.length}
                     totals={totals}
                     excluded={excluded}
+                    excludedPages={excludedPages?.length ?? 0}
                     canConfirm={canConfirm}
                     onCancel={() => setConfirmOpen(false)}
                     onConfirm={confirmSelection}
