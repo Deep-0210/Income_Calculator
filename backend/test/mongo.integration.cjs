@@ -399,6 +399,81 @@ test('expires email-change challenges, limits attempts and rejects an address ta
     assert.equal((await api('auth/session', 'GET', undefined, cookie)).status, 200);
 });
 
+test('blocks email change on case-insensitive collisions and registration race conditions without altering either account', async () => {
+    const userAEmail = 'race-usera@example.com';
+    const userBEmail = 'userb@example.com';
+    const passwordA = 'A9!kL4p@';
+    const passwordB = 'B7!mN2q@';
+    const userA = await userRegisterModel.create({ name: 'User A', email: userAEmail, password: await bcrypt.hash(passwordA, 12) });
+    const userB = await userRegisterModel.create({ name: 'User B', email: userBEmail, password: await bcrypt.hash(passwordB, 12) });
+    const sessionA = cookieOf(await api('auth/session', 'POST', { email: userAEmail, password: passwordA }));
+    const sessionB = cookieOf(await api('auth/session', 'POST', { email: userBEmail, password: passwordB }));
+
+    // 1. Direct case-insensitive collision on startEmailChange sends no codes and modifies neither account
+    emailChangeCodes.clear();
+    const collisionRes = await api('users/me/email-change', 'POST', {
+        name: 'User A Renamed',
+        email: 'USERB@example.com',
+        confirmEmail: 'USERB@example.com',
+        password: passwordA,
+    }, sessionA);
+    assert.equal(collisionRes.status, 409);
+    assert.equal((await collisionRes.json()).Message, 'This email address is unavailable.');
+    assert.equal(emailChangeCodes.size, 0);
+    assert.equal(await emailChangeModel.countDocuments({ user: userA._id }), 0);
+    assert.equal((await userRegisterModel.findById(userA._id)).email, userAEmail);
+    assert.equal((await userRegisterModel.findById(userB._id)).email, userBEmail);
+    assert.deepEqual(await (await api('auth/session', 'GET', undefined, sessionA)).json(), { name: 'User A', email: userAEmail });
+    assert.deepEqual(await (await api('auth/session', 'GET', undefined, sessionB)).json(), { name: 'User B', email: userBEmail });
+
+    // 2. Race condition: User A starts change to race@example.com, User B registers RACE@example.com before verify
+    const raceLower = 'race@example.com';
+    const raceUpper = 'RACE@example.com';
+    const startRes = await api('users/me/email-change', 'POST', {
+        name: 'User A Renamed',
+        email: raceLower,
+        confirmEmail: raceLower,
+        password: passwordA,
+    }, sessionA);
+    assert.equal(startRes.status, 200);
+    const { changeToken } = await startRes.json();
+    const currentCode = emailChangeCodes.get('current').code;
+    const newCode = emailChangeCodes.get('new').code;
+
+    const regRes = await api('auth/registrations', 'POST', {
+        name: 'Race Winner',
+        email: raceUpper,
+        password: passwordB,
+    });
+    assert.equal(regRes.status, 200);
+    const { registrationToken } = await regRes.json();
+    const regVerify = await api('auth/registrations/verify', 'POST', {
+        email: raceUpper,
+        registrationToken,
+        otp,
+    });
+    assert.equal(regVerify.status, 201);
+
+    const raceVerifyRes = await api('users/me/email-change/verify', 'POST', {
+        changeToken,
+        currentCode,
+        newCode,
+    }, sessionA);
+    assert.equal(raceVerifyRes.status, 409);
+    assert.match((await raceVerifyRes.json()).Message, /unavailable/i);
+    assert.equal(await emailChangeModel.countDocuments({ user: userA._id }), 0);
+
+    // User A retains original email & active session; User B can still log in with race@example.com cleanly
+    assert.equal((await userRegisterModel.findById(userA._id)).email, userAEmail);
+    assert.deepEqual(await (await api('auth/session', 'GET', undefined, sessionA)).json(), { name: 'User A', email: userAEmail });
+    const raceLogin = await api('auth/session', 'POST', { email: raceLower, password: passwordB });
+    assert.equal(raceLogin.status, 200);
+    assert.deepEqual((await raceLogin.json()).user, { name: 'Race Winner', email: raceLower });
+
+    // Clear test-accumulated IP rate-limit buckets so subsequent integration tests keep full login quota
+    await rateLimitModel.deleteMany({});
+});
+
 test('password recovery delivers an expiring code and atomically replaces credentials and sessions', async () => {
     const email = 'recovery@example.com';
     const oldPassword = 'Legacy-password-19';

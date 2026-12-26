@@ -148,6 +148,13 @@ export async function confirmEmailChange(req: Request, res: Response): Promise<v
         return;
     }
 
+    if (await userRegisterModel.exists({ _id: { $ne: challenge.user }, email: challenge.newEmail }).collation(emailCollation)) {
+        res.status(409).json({
+            Message: 'This email address is unavailable. Request new codes with a different address.',
+        });
+        return;
+    }
+
     let updated;
     try {
         updated = await userRegisterModel

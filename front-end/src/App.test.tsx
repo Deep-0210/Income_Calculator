@@ -346,6 +346,51 @@ test('requires password and both email codes before changing the displayed login
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/v1/users/me/email-change/verify'), expect.objectContaining({ method: 'POST', body: JSON.stringify({ changeToken, currentCode: '012345', newCode: '654321' }) }));
 });
 
+test('shows a 409 unavailable-email error inline next to the email field and stays on the request step', async () => {
+    window.history.replaceState({}, '', '/dashboard');
+    const original = { name: 'Test User', email: 'current@example.com' };
+    const unavailableMsg = 'This email address is unavailable.';
+    const changeToken = 'c'.repeat(64);
+    const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
+        if (url.endsWith('/api/v1/auth/session')) return json(original);
+        if (url.includes('/api/v1/transactions?')) return json(emptyAmounts);
+        if (url.endsWith('/api/v1/banks')) return json([]);
+        if (url.endsWith('/api/v1/users/me/email-change')) {
+            const body = JSON.parse(String(options?.body));
+            return body.email === 'taken@example.com'
+                ? json({ Message: unavailableMsg }, 409)
+                : json({ changeToken });
+        }
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit profile' }));
+    const emailInput = screen.getByLabelText('Email address');
+    fireEvent.change(emailInput, { target: { value: 'TAKEN@example.com' } });
+    fireEvent.change(screen.getByLabelText('Confirm new email address'), { target: { value: 'taken@example.com' } });
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'current-password' } });
+
+    const sendButton = screen.getByRole('button', { name: 'Send verification codes' });
+    fireEvent.click(sendButton);
+
+    const inlineError = await screen.findByText(unavailableMsg);
+    expect(inlineError).toHaveAttribute('id', 'profile-email-error');
+    expect(emailInput).toHaveAttribute('aria-invalid', 'true');
+    expect(emailInput).toHaveAttribute('aria-describedby', 'profile-email-error');
+    expect(screen.queryByLabelText('Current email code')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Your profile' })).toBeInTheDocument();
+
+    // Editing the email clears the inline server error and lets an available address proceed
+    fireEvent.change(emailInput, { target: { value: 'available@example.com' } });
+    expect(screen.queryByText(unavailableMsg)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Confirm new email address'), { target: { value: 'available@example.com' } });
+    await waitFor(() => expect(sendButton).toBeEnabled());
+    fireEvent.click(sendButton);
+    expect(await screen.findByLabelText('Current email code')).toBeInTheDocument();
+});
+
 test('shows accessible field errors, toggles password visibility and displays rejected sign-ins in the form', async () => {
     const fetchMock = vi.fn(async (url: string, options?: RequestInit) => {
         if (url.endsWith('/api/v1/auth/session') && options?.method === 'GET') return json({ Message: 'Unauthorized Access' }, 401);
