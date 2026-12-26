@@ -141,13 +141,10 @@ export default function DataPrint({
 
     const debit = data?.DebitData[0]?.totalDebitAmount ?? 0;
     const credit = data?.CreditData[0]?.totalCreditAmount ?? 0;
-    const totalDebit = data?.userTotalDebit[0]?.totalDebitAmount ?? 0;
-    const totalCredit = data?.userTotalCredit[0]?.totalCreditAmount ?? 0;
-    const overallDebit = data?.overallTotalDebit ?? totalDebit;
-    const overallCredit = data?.overallTotalCredit ?? totalCredit;
+    const overallDebit = data?.overallTotalDebit ?? data?.userTotalDebit[0]?.totalDebitAmount ?? 0;
+    const overallCredit = data?.overallTotalCredit ?? data?.userTotalCredit[0]?.totalCreditAmount ?? 0;
     const overallBalance = Math.round((overallCredit - overallDebit) * 100) / 100;
     const balance = Math.round((credit - debit) * 100) / 100;
-    const totalBalance = Math.round((totalCredit - totalDebit) * 100) / 100;
 
     const busy = disabled || deleting !== null || loading;
     const hasExtraFilters = Boolean(selectedBank || filters.amountType || filters.search);
@@ -165,8 +162,8 @@ export default function DataPrint({
         filters.search ? `Search: ${filters.search}` : '',
     ].filter(Boolean).join(' · ');
 
-    const periodTitle = filters.mode === 'month' ? 'Monthly' : filters.mode === 'range' ? 'Period' : 'Total';
-    const allTimeSuffix = hasExtraFilters ? 'All-time (filtered)' : undefined;
+    const periodTitle = filters.mode === 'month' ? 'Monthly' : filters.mode === 'range' ? 'Period' : 'Filtered';
+    const periodCaption = hasExtraFilters ? `${periodLabel} · filtered` : periodLabel;
 
     return (
         <>
@@ -192,23 +189,20 @@ export default function DataPrint({
                     <SummaryCard
                         kind="balance"
                         label={`${periodTitle} balance`}
-                        totalLabel={filters.mode === 'all' ? undefined : (allTimeSuffix ?? 'All-time balance')}
+                        caption={periodCaption}
                         value={data ? balance : undefined}
-                        total={data ? totalBalance : undefined}
                     />
                     <SummaryCard
                         kind="income"
                         label={`${periodTitle} income`}
-                        totalLabel={filters.mode === 'all' ? undefined : (allTimeSuffix ?? 'All-time income')}
+                        caption={periodCaption}
                         value={data ? credit : undefined}
-                        total={data ? totalCredit : undefined}
                     />
                     <SummaryCard
                         kind="expense"
                         label={`${periodTitle} expenses`}
-                        totalLabel={filters.mode === 'all' ? undefined : (allTimeSuffix ?? 'All-time expenses')}
+                        caption={periodCaption}
                         value={data ? debit : undefined}
-                        total={data ? totalDebit : undefined}
                     />
                 </div>
 

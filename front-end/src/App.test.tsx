@@ -528,6 +528,8 @@ test('displays account-wide Total earned, Total spent and signed Total conclusio
     });
     vi.stubGlobal('fetch', fetchMock);
     const firstRender = render(<App />);
+    const summaryGroup = await screen.findByRole('group', { name: 'Financial summary' });
+    expect(within(summaryGroup).queryByText(/All-time/i)).not.toBeInTheDocument();
     const lifetimeGroup = await screen.findByRole('group', { name: 'Account lifetime totals' });
     expect(within(lifetimeGroup).getByText('Total earned')).toBeInTheDocument();
     expect(within(lifetimeGroup).getByText('15,000.00')).toBeInTheDocument();

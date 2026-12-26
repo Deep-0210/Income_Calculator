@@ -302,19 +302,15 @@ export function FilterPanel({
 export function SummaryCard({
     kind,
     label,
-    totalLabel,
     caption,
     signed,
     value,
-    total,
 }: {
     kind: 'balance' | 'income' | 'expense';
     label: string;
-    totalLabel?: string;
     caption?: string;
     signed?: boolean;
     value?: number;
-    total?: number;
 }) {
     const Icon = kind === 'balance' ? LuWallet : kind === 'income' ? LuArrowDownLeft : LuArrowUpRight;
     const isPositive = value !== undefined && value > 0;
@@ -346,13 +342,7 @@ export function SummaryCard({
             >
                 {formattedValue}
             </strong>
-            {totalLabel && (
-                <div className="dashboard-metric-total">
-                    <span>{totalLabel}</span>
-                    <span>{total === undefined ? '—' : NUMBER_FORMAT.format(total)}</span>
-                </div>
-            )}
-            {!totalLabel && caption && (
+            {caption && (
                 <div className="dashboard-metric-total">
                     <span>{caption}</span>
                 </div>
