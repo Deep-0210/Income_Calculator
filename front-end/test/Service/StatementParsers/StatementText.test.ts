@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
-import { statementMetadata } from './StatementText';
+import { looksLikeDate, parseDate } from '../../../src/Service/StatementParsers/GenericStatementDates';
+import { statementMetadata } from '../../../src/Service/StatementParsers/StatementText';
 
 test.each([
     'Statement Period: 02/01/2026 - 02/10/2026',
@@ -27,4 +28,26 @@ test.each([
     ['Débito: GBP 25,00', 'GBP'],
 ])('detects currency from a multilingual financial label (%s)', (line, currency) => {
     expect(statementMetadata([line]).metadata.detectedCurrency).toBe(currency);
+});
+
+test.each([
+    ['15. März 2026', '2026-03-15'],
+    ['02. Okt. 2026', '2026-10-02'],
+    ['14 févr. 2026', '2026-02-14'],
+    ['18 juin 2026', '2026-06-18'],
+    ['22 juil. 2026', '2026-07-22'],
+    ['05 déc. 2026', '2026-12-05'],
+    ['20 ene 2026', '2026-01-20'],
+    ['10 ago 2026', '2026-08-10'],
+    ['2026年6月15日', '2026-06-15'],
+])('parses multilingual European and CJK date strings (%s)', (raw, expected) => {
+    expect(looksLikeDate(raw)).toBe(true);
+    expect(parseDate(raw, 'day-first')).toBe(expected);
+});
+
+test('reads French/German accented statement period strings', () => {
+    expect(statementMetadata(['Statement Period: 01. März 2026 - 31. März 2026']).metadata).toMatchObject({
+        statementFrom: '2026-03-01',
+        statementTo: '2026-03-31',
+    });
 });

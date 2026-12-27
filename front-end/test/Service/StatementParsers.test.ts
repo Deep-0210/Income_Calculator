@@ -1,15 +1,15 @@
 // @vitest-environment node
 import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { PositionedText } from '../Components/Types/StatementImport';
-import { prepareStatement } from './StatementParsers';
-import { parseGenericStatement } from './StatementParsers/GenericStatement';
-import { markedHeaderOptions, markedTableDraft } from './StatementParsers/GenericStatementLayout';
-import { statementMetadata } from './StatementParsers/StatementText';
-import { originalPagePosition } from './StatementPageGeometry';
+import { PositionedText } from '../../src/Components/Types/StatementImport';
+import { prepareStatement } from '../../src/Service/StatementParsers';
+import { parseGenericStatement } from '../../src/Service/StatementParsers/GenericStatement';
+import { markedHeaderOptions, markedTableDraft } from '../../src/Service/StatementParsers/GenericStatementLayout';
+import { statementMetadata } from '../../src/Service/StatementParsers/StatementText';
+import { originalPagePosition } from '../../src/Service/StatementPageGeometry';
 
 let pdf: typeof import('pdfjs-dist');
-const fixture = (name: string) => new URL(`../../test/fixtures/${name}`, import.meta.url);
+const fixture = (name: string) => new URL(`../fixtures/${name}`, import.meta.url);
 
 beforeAll(async () => {
     const legacyBuild = 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -159,5 +159,96 @@ describe('text-based statement parser', () => {
         const foreign = first.map(item => item.text === 'Outgoing' ? { ...item, text: 'Debit amount (USD)' } : item);
         expect(() => parseGenericStatement(markedTableDraft(foreign, area, 0, details, undefined), 0, mapping))
             .toThrow('Only INR');
+    });
+
+    test('parses NetBanking HDFC layout with centered headers, Value Dt, cross-page envelope, numeric continuation, reversal, and summary table', () => {
+        const token = (page: number, y: number, x: number, text: string, width = text.length * 4.5): PositionedText => ({
+            page, y, x, width, height: 8, text,
+        });
+        const page1: PositionedText[] = [
+            token(1, 780, 340, 'HDFC BANK LIMITED · DEMO BRANCH'),
+            token(1, 714, 340, 'Currency'),
+            token(1, 714, 397, ': INR'),
+            token(1, 688, 340, 'Account No'),
+            token(1, 688, 397, ': 50100000001234'),
+            token(1, 620, 34, 'From : 01/11/2026'),
+            token(1, 620, 154, 'To : 30/11/2026'),
+            token(1, 620, 340, 'Statement of account'),
+            token(1, 602, 40, 'Date', 19),
+            token(1, 602, 144, 'Narration', 38),
+            token(1, 602, 284, 'Chq./Ref.No.', 52),
+            token(1, 602, 362, 'Value Dt', 33),
+            token(1, 602, 405, 'Withdrawal Amt.', 64),
+            token(1, 602, 491, 'Deposit Amt.', 52),
+            token(1, 602, 564, 'Closing Balance', 62),
+            token(1, 584, 34, '05/11/26', 32),
+            token(1, 584, 72, 'UPI-MERCHANT PAY'),
+            token(1, 584, 289, '0000100000000001'),
+            token(1, 584, 362, '05/11/26', 32),
+            token(1, 584, 438, '5,000.00'),
+            token(1, 584, 595, '45,000.00'),
+            token(1, 567, 72, '4-644914884654-PAYMENT ON DEMO'),
+            token(1, 535, 34, '08/11/26', 32),
+            token(1, 535, 72, 'ATW-REVERSAL'),
+            token(1, 535, 289, '0000100000000002'),
+            token(1, 535, 362, '08/11/26', 32),
+            token(1, 535, 440, '-5,000.00'),
+            token(1, 535, 595, '50,000.00'),
+            token(1, 518, 34, '10/11/26', 32),
+            token(1, 518, 72, 'NEFT SALARY'),
+            token(1, 518, 289, '0000100000000003'),
+            token(1, 518, 362, '10/11/26', 32),
+            token(1, 518, 516, '10,000.00'),
+            token(1, 518, 595, '60,000.00'),
+        ];
+        const page2: PositionedText[] = [
+            token(2, 817, 290, 'Page No .: 2'),
+            token(2, 688, 340, 'Account No'),
+            token(2, 688, 397, ': 50100000001234'),
+            token(2, 620, 34, 'From : 01/11/2026'),
+            token(2, 620, 340, 'Statement of account'),
+            token(2, 604, 72, 'PAYROLL BATCH'),
+            token(2, 570, 68, 'STATEMENT SUMMARY :-'),
+            token(2, 559, 132, 'Opening Balance', 66),
+            token(2, 559, 425, 'Debits', 26),
+            token(2, 559, 501, 'Credits', 28),
+            token(2, 559, 572, 'Closing Bal', 46),
+            token(2, 548, 146, '50,000.00', 40),
+            token(2, 548, 425, '0.00', 26),
+            token(2, 548, 493, '10,000.00', 40),
+            token(2, 548, 576, '60,000.00', 40),
+        ];
+
+        const prepared = prepareStatement([page1, page2], [638, 638], 'INR');
+        expect(prepared.statement).toBeDefined();
+        const statement = prepared.statement!;
+        expect(statement.reconciled).toBe(true);
+        expect(statement.issues).toEqual([]);
+        expect(statement.rows).toEqual([
+            {
+                sourceRowId: 'p1-r1',
+                amountDate: '2026-11-05',
+                reference: '0000100000000001',
+                description: 'UPI-MERCHANT PAY 4-644914884654-PAYMENT ON DEMO',
+                amountType: 'Debit',
+                amount: 5000,
+            },
+            {
+                sourceRowId: 'p1-r2',
+                amountDate: '2026-11-08',
+                reference: '0000100000000002',
+                description: 'ATW-REVERSAL',
+                amountType: 'Credit',
+                amount: 5000,
+            },
+            {
+                sourceRowId: 'p1-r3',
+                amountDate: '2026-11-10',
+                reference: '0000100000000003',
+                description: 'NEFT SALARY PAYROLL BATCH',
+                amountType: 'Credit',
+                amount: 10000,
+            },
+        ]);
     });
 });

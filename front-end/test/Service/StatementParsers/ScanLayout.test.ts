@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import type { PositionedText } from '../../Components/Types/StatementImport';
-import { mergeScanText, retainScanLocators, scanValueNeedsReview, shouldRunInitialScan } from './ScanLayout';
-import { groupLines } from './StatementText';
+import type { PositionedText } from '../../../src/Components/Types/StatementImport';
+import { mergeScanText, retainScanLocators, scanValueNeedsReview, shouldRunInitialScan } from '../../../src/Service/StatementParsers/ScanLayout';
+import { groupLines } from '../../../src/Service/StatementParsers/StatementText';
 
 const item = (text: string, x: number, y: number, source: 'native' | 'ocr' = 'native'): PositionedText => ({
     text, x, y, source, page: 2, confidence: 95, width: 40, height: 9,

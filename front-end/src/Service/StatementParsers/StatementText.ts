@@ -112,7 +112,7 @@ function currencyOf(lines: string[]): string | null {
         match => match[1].toUpperCase()));
     const explicit = currencies.find(Boolean);
     if (explicit) return explicit;
-    const financialContext = /\b(?:statement|balance|amount|debits?|credits?|withdrawals?|deposits?|saldo|betrag|umsatz|solde|montant|importe|valor|ausgaben|einnahmen|soll|haben|kontostand|cargo|abono|debito|credito|saidas?|entradas?)\b/i;
+    const financialContext = /\b(?:statement|account|a\/c|balance|amount|debits?|credits?|withdrawals?|deposits?|saldo|betrag|umsatz|solde|montant|importe|valor|ausgaben|einnahmen|soll|haben|kontostand|cargo|abono|debito|credito|saidas?|entradas?)\b/i;
     const context = lines.filter(line => financialContext.test(line.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))).join(' ');
     // These symbols need the selected account or an explicit currency code to disambiguate them.
     return currencyMarkers(context).find(marker => marker !== '$' && marker !== '¥') ?? null;
@@ -120,7 +120,7 @@ function currencyOf(lines: string[]): string | null {
 
 export function statementMetadata(lines: string[]) {
     const accountNumbers = [...new Set(lines.flatMap(line => {
-        const match = /\b(?:account|a\/c)\s*(?:no\.?|number|ending(?:\s+in)?)?\s*[:=#-]?\s*((?:[xX*•-]+\s*)?(?:\d[ -]?){3,19}\d)\b/i.exec(line);
+        const match = /\b(?:iban|account|a\/c)\s*(?:no\.?|number|ending(?:\s+in)?)?\s*[:=#-]?\s*((?:[a-z]{2}\d{2}\s*(?:[a-z]{4}\s*)?|[xX*•-]+\s*)?(?:\d[ -]?){3,22}\d)\b/i.exec(line);
         return match ? [match[1].trim()] : [];
     }))];
     const fullNumbers = accountNumbers.map(number => number.replace(/\D/g, '')).filter(number => number.length > 4);
@@ -128,8 +128,9 @@ export function statementMetadata(lines: string[]) {
         pattern: new RegExp(number.split('').join('[\\s-]*'), 'g'), masked: `•••• ${number.slice(-4)}`,
     }));
     const redact = (text: string) => accountPatterns.reduce((value, account) => value.replace(account.pattern, account.masked), text);
+    const compactAccount = accountNumbers[0]?.replace(/[\s-]/g, '');
     return {
         redact,
-        metadata: { ...statementPeriod(lines), detectedCurrency: currencyOf(lines), maskedAccountHint: accountNumbers[0]?.slice(-4) },
+        metadata: { ...statementPeriod(lines), detectedCurrency: currencyOf(lines), maskedAccountHint: compactAccount?.slice(-4) },
     };
 }

@@ -1,6 +1,7 @@
 import { createWorker, OEM, PSM } from 'tesseract.js';
 
 let engine: ReturnType<typeof createWorker> | undefined;
+let activeLanguage: string | undefined;
 
 self.onmessage = async ({ data }: MessageEvent<{
     image: Blob;
@@ -8,14 +9,22 @@ self.onmessage = async ({ data }: MessageEvent<{
     corePath: string;
     modelPath: string;
     dpi: number;
+    language?: string;
 }>) => {
     try {
-        engine ??= createWorker('eng', OEM.LSTM_ONLY, {
+        const requestedLanguage = data.language || 'eng';
+        if (engine && activeLanguage !== requestedLanguage) {
+            const previous = await engine.catch(() => undefined);
+            await previous?.terminate().catch(() => {});
+            engine = undefined;
+        }
+        activeLanguage = requestedLanguage;
+        const bundledEnglish = requestedLanguage === 'eng';
+        engine ??= createWorker(requestedLanguage, OEM.LSTM_ONLY, {
             workerPath: data.workerPath,
             corePath: data.corePath,
-            langPath: new URL('.', data.modelPath).href,
+            ...(bundledEnglish ? { langPath: new URL('.', data.modelPath).href, cacheMethod: 'none' } : {}),
             workerBlobURL: false,
-            cacheMethod: 'none',
             logger: message => {
                 if (message.status === 'recognizing text') self.postMessage({ progress: message.progress });
             },
@@ -32,6 +41,7 @@ self.onmessage = async ({ data }: MessageEvent<{
         )));
         self.postMessage({ words });
     } catch {
+        engine = undefined;
         self.postMessage({ failed: true });
     }
 };
