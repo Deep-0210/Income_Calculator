@@ -15,6 +15,7 @@ const userRegister = new mongoose.Schema({
     email: { type: String, required: true, trim: true, lowercase: true },
     password: { type: String, required: true, select: false },
     sessionVersion: { type: Number, default: 0, select: false },
+    legacyBanksLinked: { type: Boolean, default: false, select: false },
     // Keep the reset on the account so consuming it and changing credentials are atomic.
     passwordReset: { type: passwordReset, select: false },
 }, { timestamps: true });

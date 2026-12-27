@@ -1,9 +1,10 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBlocker, useNavigate, useSearchParams } from 'react-router-dom';
 import { LuArrowLeft, LuFileUp, LuHistory } from 'react-icons/lu';
 import { ApiError, apiRequest, errorMessage } from '../Service/Service';
 import {
     getImport,
+    listBankMappings,
     listImports,
     readActiveImport,
     retryImport,
@@ -11,9 +12,10 @@ import {
     saveImport,
     validImportId,
 } from '../Service/StatementImport';
-import { GenericStatementDraft } from '../Service/StatementParsers/GenericStatementLayout';
+import { matchSavedMappings } from '../Service/StatementParsers/SavedMapping';
+import { normalizeCurrency } from '../Utils/currency';
+import { automaticImportProblem } from '../Service/StatementReview';
 import DashboardShell, { DashboardSessionProps } from './DashboardShell';
-import StatementColumnMapping, { MappedStatement } from './StatementColumnMapping';
 import ImportHistory from './StatementImport/ImportHistory';
 import ImportResultView from './StatementImport/ImportResult';
 import ImportUpload from './StatementImport/ImportUpload';
@@ -25,7 +27,7 @@ import {
     ImportEnvelope,
     ImportResult,
     ParsedStatement,
-    StatementRow,
+    StatementReadProgress,
 } from './Types/StatementImport';
 import { Bank } from './Types/Type';
 import './StatementImport.css';
@@ -52,29 +54,19 @@ export default function StatementImport(props: DashboardSessionProps) {
     const [bankError, setBankError] = useState('');
     const [loadingBanks, setLoadingBanks] = useState(true);
     const [bankReload, setBankReload] = useState(0);
-
     // Local PDF reading state
     const [file, setFile] = useState<File | null>(null);
     const [password, setPassword] = useState('');
+    const [passwordFeedback, setPasswordFeedback] = useState<{ message: string; incorrect: boolean }>();
     const [protectedPdf, setProtectedPdf] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [reading, setReading] = useState(false);
-    const [progress, setProgress] = useState<{ page: number; total: number } | null>(null);
-
-    // Parsed statement & column mapping state
+    const [progress, setProgress] = useState<StatementReadProgress | null>(null);
     const [statement, setStatement] = useState<ParsedStatement | null>(null);
-    const [columnDraft, setColumnDraft] = useState<{
-        draft: GenericStatementDraft;
-        hash: string;
-        selection: MappedStatement;
-    } | null>(null);
-    const [mappingOpen, setMappingOpen] = useState(false);
-    const [mappingVersion, setMappingVersion] = useState(0);
     const [refresh, setRefresh] = useState(0);
 
     // Submission & result state
     const [result, setResult] = useState<ImportResult | null>(null);
-    const [excluded, setExcluded] = useState<number>();
     const [error, setError] = useState('');
     const [resultError, setResultError] = useState('');
     const [resultRefresh, setResultRefresh] = useState(0);
@@ -87,11 +79,13 @@ export default function StatementImport(props: DashboardSessionProps) {
     const pickerRef = useRef<HTMLInputElement>(null);
     const passwordRef = useRef<HTMLInputElement>(null);
     const extractionRef = useRef<AbortController>();
+    const redactRef = useRef<(text: string) => string>(text => text);
     const mountedRef = useRef(false);
     const checkingActiveRef = useRef(true);
 
     const savedBank = banks.find(bank => bank._id === bankId);
-    const hasUnconfirmedDraft = Boolean((statement || columnDraft) && !attempt);
+    const bankCurrency = normalizeCurrency(savedBank?.currency);
+    const hasUnconfirmedDraft = Boolean(statement && !attempt);
 
     const backNavigation = useBlocker(({ historyAction, currentLocation, nextLocation }) => (
         hasUnconfirmedDraft
@@ -99,17 +93,17 @@ export default function StatementImport(props: DashboardSessionProps) {
         && (currentLocation.pathname !== nextLocation.pathname || currentLocation.search !== nextLocation.search)
     ));
 
-    const envelope = useMemo<ImportEnvelope | null>(() => (
-        statement ? {
-            bankId,
-            statementHash: statement.statementHash,
-            parserId: statement.parserId,
-            parserVersion: statement.parserVersion,
-            currency: 'INR',
-            statementFrom: statement.statementFrom,
-            statementTo: statement.statementTo,
-        } : null
-    ), [bankId, statement]);
+    const envelope = useMemo<ImportEnvelope | null>(() => statement ? {
+        bankId,
+        statementHash: statement.statementHash,
+        parserId: statement.parserId,
+        parserVersion: statement.parserVersion,
+        currency: bankCurrency,
+        statementFrom: statement.statementFrom,
+        statementTo: statement.statementTo,
+    } : null, [bankId, bankCurrency, statement]);
+
+    const redactStatementText = useCallback((text: string) => redactRef.current(text), []);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -135,6 +129,10 @@ export default function StatementImport(props: DashboardSessionProps) {
             extractionRef.current?.abort();
         };
     }, []);
+
+    useEffect(() => {
+        if (showHistory || importId) extractionRef.current?.abort();
+    }, [showHistory, importId]);
 
     useEffect(() => {
         if (!hasUnconfirmedDraft) return;
@@ -220,11 +218,10 @@ export default function StatementImport(props: DashboardSessionProps) {
         extractionRef.current?.abort();
         setFile(null);
         setPassword('');
+        setPasswordFeedback(undefined);
         setProtectedPdf(false);
         setShowPassword(false);
         setStatement(null);
-        setColumnDraft(null);
-        setMappingOpen(false);
         setAttempt(null);
         setError('');
         setConflictId(undefined);
@@ -238,6 +235,7 @@ export default function StatementImport(props: DashboardSessionProps) {
                 action();
             });
         } else {
+            if (reading) clearDraft();
             action();
         }
     }
@@ -256,6 +254,7 @@ export default function StatementImport(props: DashboardSessionProps) {
         }
         setFile(selected);
         setPassword('');
+        setPasswordFeedback(undefined);
         setShowPassword(false);
         setProtectedPdf(false);
     }
@@ -269,31 +268,33 @@ export default function StatementImport(props: DashboardSessionProps) {
         setReading(true);
         setProgress(null);
         setError('');
+        setPasswordFeedback(undefined);
 
         try {
             const pdf = await import('../Service/PdfStatement');
             try {
-                const parsed = await pdf.readPdfStatement(
-                    file,
-                    password,
-                    controller.signal,
-                    (page, total) => setProgress({ page, total }),
-                );
+                const { extraction, session } = await pdf.readPdfStatement(file, password, controller.signal, setProgress, bankCurrency);
+                redactRef.current = session?.redact ? text => session.redact(text) : text => text;
+                await session?.close();
                 if (controller.signal.aborted) return;
 
-                if (parsed.draft) {
-                    const layoutIndex = parsed.layoutIndex ?? 0;
-                    setColumnDraft({
-                        draft: parsed.draft,
-                        hash: parsed.statementHash,
-                        selection: { layoutIndex, mapping: parsed.draft.layouts[layoutIndex].mapping },
-                    });
+                let parsed = extraction.statement;
+                let problem = automaticImportProblem(extraction, parsed, savedBank.name);
+                if (problem && extraction.draft) {
+                    const mappings = await listBankMappings(savedBank._id, controller.signal).catch(() => []);
+                    if (controller.signal.aborted) return;
+                    const match = matchSavedMappings(extraction.draft, mappings, bankCurrency);
+                    if (match.status === 'matched' && !automaticImportProblem(extraction, match.statement, savedBank.name)) {
+                        parsed = match.statement;
+                        problem = undefined;
+                    }
                 }
-                if (parsed.statement) {
-                    setStatement({ ...parsed.statement, statementHash: parsed.statementHash });
+                if (problem || !parsed) {
+                    setError(problem ?? 'Could not read this statement format.');
+                    setPassword('');
+                    return;
                 }
-
-                setMappingOpen(!parsed.statement);
+                setStatement({ ...parsed, statementHash: extraction.statementHash });
                 setFile(null);
                 setPassword('');
                 setShowPassword(false);
@@ -303,7 +304,9 @@ export default function StatementImport(props: DashboardSessionProps) {
                 if (cause instanceof pdf.StatementPasswordError) {
                     setProtectedPdf(true);
                     setPassword('');
+                    setPasswordFeedback({ message: cause.message, incorrect: cause.incorrect });
                     requestAnimationFrame(() => passwordRef.current?.focus());
+                    return;
                 }
                 setError(cause instanceof Error ? cause.message : 'This PDF could not be read.');
             }
@@ -316,13 +319,12 @@ export default function StatementImport(props: DashboardSessionProps) {
         }
     }
 
-    function openImport(id: string, exclusion?: number) {
-        setExcluded(exclusion);
+    function openImport(id: string) {
         setResultError('');
         navigate(`${IMPORT_ROUTE}?importId=${id}`);
     }
 
-    async function sendConfirmation(body: ImportConfirmation, exclusion?: number) {
+    async function sendConfirmation(body: ImportConfirmation) {
         if (requestInProgress.current) return;
         requestInProgress.current = true;
         setAttempt(body);
@@ -340,10 +342,9 @@ export default function StatementImport(props: DashboardSessionProps) {
             }
             if (!mountedRef.current) return;
             setStatement(null);
-            setColumnDraft(null);
             setAttempt(null);
             setResult(saved);
-            openImport(saved.importId, exclusion);
+            openImport(saved.importId);
         } catch (cause) {
             setError(formatFailureMessage(cause));
             if (cause instanceof ApiError && (cause.code === 'IMPORT_PREVIEW_STALE' || cause.code === 'IMPORT_INVALID_ROWS')) {
@@ -375,9 +376,8 @@ export default function StatementImport(props: DashboardSessionProps) {
             } else {
                 saveActiveImport({ requestId: attempt.requestId, importId: found.importId });
                 setStatement(null);
-                setColumnDraft(null);
                 setAttempt(null);
-                openImport(found.importId, excluded);
+                openImport(found.importId);
             }
         } catch (cause) {
             setError(errorMessage(cause));
@@ -402,23 +402,7 @@ export default function StatementImport(props: DashboardSessionProps) {
         }
     }
 
-    function reviewAffectedRows(rows: StatementRow[], current: ImportResult) {
-        setStatement({
-            parserId: current.parserId,
-            parserVersion: current.parserVersion,
-            statementHash: current.statementHash,
-            detectedCurrency: 'INR',
-            statementFrom: current.statementFrom,
-            statementTo: current.statementTo,
-            reconciled: false,
-            rows,
-            issues: [{ page: 1, message: 'These previously confirmed rows need a new duplicate review.' }],
-        });
-        setBankId(current.bankId);
-        navigate(IMPORT_ROUTE);
-    }
-
-    const stage = importId ? 'Result' : statement || columnDraft ? 'Review' : 'Upload';
+    const stage = importId ? 'Result' : statement ? 'Review' : 'Upload';
     const currentResult = result?.importId === importId ? result : null;
 
     return (
@@ -476,92 +460,47 @@ export default function StatementImport(props: DashboardSessionProps) {
                         {currentResult ? (
                             <ImportResultView
                                 result={currentResult}
-                                excluded={excluded}
                                 retrying={busy}
                                 onRetry={retryUnfinished}
                                 onNew={() => {
                                     clearDraft();
                                     navigate(IMPORT_ROUTE);
                                 }}
-                                onReview={rows => reviewAffectedRows(rows, currentResult)}
                             />
                         ) : (
                             !resultError && <p role="status">Loading import result…</p>
                         )}
                     </>
-                ) : (statement && envelope) || columnDraft ? (
+                ) : statement && envelope ? (
                     <>
-                        {mappingOpen && columnDraft && (
-                            <StatementColumnMapping
-                                draft={columnDraft.draft}
-                                initial={columnDraft.selection}
-                                onCancel={() => (statement ? setMappingOpen(false) : confirmNavigation(() => {}))}
-                                onApply={(parsed, selection) => {
-                                    setStatement({ ...parsed, statementHash: columnDraft.hash });
-                                    setColumnDraft({ ...columnDraft, selection });
-                                    setMappingVersion(version => version + 1);
-                                    setMappingOpen(false);
-                                }}
-                            />
+                        {busy && <p className="import-progress" role="status">Importing transactions?</p>}
+                        {error && <div role="alert" className="import-warning">{error}</div>}
+                        {conflictId && (
+                            <button className="dashboard-secondary" type="button"
+                                onClick={() => confirmNavigation(() => openImport(conflictId))}>
+                                View running import
+                            </button>
                         )}
-                        {statement && envelope && (
-                            <div hidden={mappingOpen}>
-                                {busy && <p className="import-progress" role="status">Importing transactions…</p>}
-                                {error && <div role="alert" className="import-warning">{error}</div>}
-                                {conflictId && (
-                                    <button
-                                        type="button"
-                                        className="dashboard-secondary"
-                                        onClick={() => confirmNavigation(() => openImport(conflictId))}
-                                    >
-                                        View running import
-                                    </button>
-                                )}
-                                {attempt && !busy && (
-                                    <div className="import-actions">
-                                        <button
-                                            type="button"
-                                            className="dashboard-secondary"
-                                            onClick={() => void recoverByRequestId()}
-                                        >
-                                            Check import status
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="dashboard-primary"
-                                            onClick={() => void sendConfirmation(attempt, excluded)}
-                                        >
-                                            Retry same request
-                                        </button>
-                                    </div>
-                                )}
-                                {columnDraft && !busy && !attempt && (
-                                    <div className="import-actions import-mapping-actions">
-                                        <button
-                                            type="button"
-                                            className="dashboard-secondary"
-                                            onClick={() => setMappingOpen(true)}
-                                        >
-                                            Adjust columns
-                                        </button>
-                                    </div>
-                                )}
-                                <StatementImportReview
-                                    statement={statement}
-                                    envelope={envelope}
-                                    bankName={savedBank?.name ?? currentResult?.bankName ?? 'Saved bank'}
-                                    key={mappingVersion}
-                                    refresh={refresh}
-                                    locked={busy || Boolean(attempt)}
-                                    onBack={() => confirmNavigation(() => {})}
-                                    onCancel={() => confirmNavigation(() => navigate('/dashboard'))}
-                                    onConfirm={(rows: ConfirmedRow[], count: number) => {
-                                        setExcluded(count);
-                                        void sendConfirmation({ ...envelope, requestId: crypto.randomUUID(), rows }, count);
-                                    }}
-                                />
+                        {attempt && !busy && (
+                            <div className="import-actions">
+                                <button className="dashboard-secondary" type="button" onClick={() => void recoverByRequestId()}>
+                                    Check import status
+                                </button>
+                                <button className="dashboard-primary" type="button" onClick={() => void sendConfirmation(attempt)}>
+                                    Retry same request
+                                </button>
                             </div>
                         )}
+                        <StatementImportReview
+                            statement={statement}
+                            envelope={envelope}
+                            bankName={savedBank?.name ?? 'Saved bank'}
+                            refresh={refresh}
+                            locked={busy || Boolean(attempt)}
+                            redact={redactStatementText}
+                            onBack={() => confirmNavigation(() => {})}
+                            onConfirm={(rows: ConfirmedRow[]) => void sendConfirmation({ ...envelope, requestId: crypto.randomUUID(), rows })}
+                        />
                     </>
                 ) : (
                     <ImportUpload
@@ -571,6 +510,7 @@ export default function StatementImport(props: DashboardSessionProps) {
                         bankError={bankError}
                         file={file}
                         password={password}
+                        passwordFeedback={passwordFeedback}
                         protectedPdf={protectedPdf}
                         showPassword={showPassword}
                         reading={reading}
@@ -591,13 +531,16 @@ export default function StatementImport(props: DashboardSessionProps) {
                         }}
                         onBankDeleted={deletedId => {
                             setBanks(current => current.filter(item => item._id !== deletedId));
-                            if (bankId === deletedId) setBankId('');
+                            if (bankId === deletedId) {
+                                setBankId('');
+                            }
                         }}
                         onRetryBanks={() => setBankReload(value => value + 1)}
                         onChooseFiles={chooseFiles}
                         onClearDraft={clearDraft}
                         onPasswordChange={value => {
                             setPassword(value);
+                            setPasswordFeedback(undefined);
                             setError('');
                         }}
                         onToggleShowPassword={() => setShowPassword(value => !value)}
@@ -618,7 +561,7 @@ export default function StatementImport(props: DashboardSessionProps) {
                             backNavigation.reset?.();
                         }}
                     >
-                        <p>Your selections and edits for this statement will be lost.</p>
+                        <p>The parsed statement will be discarded.</p>
                         <div className="dashboard-delete-actions">
                             <button
                                 className="dashboard-secondary"

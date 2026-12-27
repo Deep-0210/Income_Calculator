@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
 import { LuArrowDownLeft, LuArrowUpRight, LuTrash2, LuWallet } from 'react-icons/lu';
-import DatePickerField from '../DatePickerField';
+import { CurrencyCode, DEFAULT_CURRENCY, formatMoney, formatSignedMoney, isSupportedCurrency, normalizeCurrency, SUPPORTED_CURRENCIES } from '../../Utils/currency';
 import { AmountEntry, Bank } from '../Types/Type';
 
 export type PeriodMode = 'month' | 'range' | 'all';
@@ -12,6 +12,7 @@ export interface DashboardFilters {
     from: string;
     to: string;
     bankId: string;
+    currency: string;
     amountType: string;
     search: string;
 }
@@ -42,6 +43,45 @@ export function formatDisplayDate(value: string): string {
     return Number.isFinite(date.getTime()) ? DATE_FORMAT.format(date) : value;
 }
 
+function toLocalIso(date: Date): string {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+}
+
+export function getQuickPeriodRanges(now = new Date()) {
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+    const day = now.getDate();
+    const today = toLocalIso(now);
+
+    const offsetFromMonday = (now.getDay() + 6) % 7;
+    const weekStart = new Date(year, now.getMonth(), day - offsetFromMonday);
+    const weekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + 6);
+    const lastWeekStart = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() - 7);
+    const lastWeekEnd = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() - 1);
+
+    const sixMonthsTarget = new Date(year, now.getMonth() - 6, 1);
+    const daysInTargetMonth = new Date(sixMonthsTarget.getFullYear(), sixMonthsTarget.getMonth() + 1, 0).getDate();
+    const pastSixMonthsStart = new Date(
+        sixMonthsTarget.getFullYear(),
+        sixMonthsTarget.getMonth(),
+        Math.min(day, daysInTargetMonth),
+    );
+
+    const prevMonth = new Date(year, now.getMonth() - 1, 1);
+
+    return {
+        today: { from: today, to: today },
+        thisWeek: { from: toLocalIso(weekStart), to: toLocalIso(weekEnd) },
+        lastWeek: { from: toLocalIso(lastWeekStart), to: toLocalIso(lastWeekEnd) },
+        thisMonth: { year, month },
+        lastMonth: { year: prevMonth.getFullYear(), month: prevMonth.getMonth() + 1 },
+        pastSixMonths: { from: toLocalIso(pastSixMonthsStart), to: today },
+    };
+}
+
 export function defaultDashboardFilters(): DashboardFilters {
     const now = new Date();
     const year = now.getFullYear();
@@ -54,6 +94,7 @@ export function defaultDashboardFilters(): DashboardFilters {
         from: `${prefix}-01`,
         to: `${prefix}-${String(now.getDate()).padStart(2, '0')}`,
         bankId: '',
+        currency: '',
         amountType: '',
         search: '',
     };
@@ -67,6 +108,7 @@ export function initialDashboardFilters(search: URLSearchParams): DashboardFilte
     const monthParam = Number(search.get('month'));
     const yearParam = Number(search.get('year'));
     const bankId = search.get('bankId') ?? '';
+    const currencyParam = search.get('currency');
     const amountType = search.get('amountType');
     const searchQuery = (search.get('search') ?? '').trim().slice(0, 100);
     const from = search.get('from') ?? '';
@@ -96,6 +138,7 @@ export function initialDashboardFilters(search: URLSearchParams): DashboardFilte
         ...defaults,
         ...periodPatch,
         bankId: /^[a-f0-9]{24}$/i.test(bankId) ? bankId.toLowerCase() : '',
+        currency: isSupportedCurrency(currencyParam) ? currencyParam : '',
         amountType: amountType === 'Credit' || amountType === 'Debit' ? amountType : '',
         search: searchQuery,
     };
@@ -129,6 +172,7 @@ export function buildFilterUrlParams(
     }
 
     if (filters.bankId) params.set('bankId', filters.bankId);
+    if (filters.currency) params.set('currency', filters.currency);
     if (filters.amountType) params.set('amountType', filters.amountType);
     if (filters.search) params.set('search', filters.search);
     if (page > 1) params.set('page', String(page));
@@ -147,108 +191,30 @@ export function FilterPanel({
     onApply: (filters: DashboardFilters) => void;
 }) {
     const [draft, setDraft] = useState<DashboardFilters>(initial);
-    const [error, setError] = useState('');
+
+    useEffect(() => {
+        setDraft(initial);
+    }, [initial]);
 
     function apply(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-        const datePattern = /^\d{4}-\d{2}-\d{2}$/;
-        if (
-            draft.mode === 'range'
-            && (!datePattern.test(draft.from) || !datePattern.test(draft.to) || draft.from > draft.to)
-        ) {
-            setError('Choose a valid start and end date.');
-            return;
-        }
-        setError('');
-        onApply({ ...draft, search: draft.search.trim() });
+        onApply({
+            ...initial,
+            bankId: draft.bankId,
+            currency: draft.currency,
+            amountType: draft.amountType,
+            search: draft.search.trim(),
+        });
     }
 
     function reset() {
         const defaults = defaultDashboardFilters();
         setDraft(defaults);
-        setError('');
         onApply(defaults);
     }
 
     return (
         <form className="dashboard-filter-panel" aria-label="Transaction filters" onSubmit={apply} noValidate>
-            <div className="dashboard-field">
-                <label htmlFor="filter-period">Period</label>
-                <select
-                    id="filter-period"
-                    className="dashboard-input"
-                    value={draft.mode}
-                    onChange={event => {
-                        setDraft(current => ({ ...current, mode: event.target.value as PeriodMode }));
-                        setError('');
-                    }}
-                >
-                    <option value="month">Monthly</option>
-                    <option value="range">Custom range</option>
-                    <option value="all">All dates</option>
-                </select>
-            </div>
-
-            {draft.mode === 'month' && (
-                <>
-                    <div className="dashboard-field">
-                        <label htmlFor="month">Month</label>
-                        <select
-                            id="month"
-                            className="dashboard-input"
-                            value={draft.month}
-                            onChange={event => setDraft(current => ({ ...current, month: Number(event.target.value) }))}
-                        >
-                            {MONTHS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                        </select>
-                    </div>
-                    <div className="dashboard-field">
-                        <label htmlFor="year">Year</label>
-                        <select
-                            id="year"
-                            className="dashboard-input"
-                            value={draft.year}
-                            onChange={event => setDraft(current => ({ ...current, year: Number(event.target.value) }))}
-                        >
-                            {YEARS.map(year => <option key={year} value={year}>{year}</option>)}
-                        </select>
-                    </div>
-                </>
-            )}
-
-            {draft.mode === 'range' && (
-                <>
-                    <div className="dashboard-field">
-                        <label htmlFor="filter-from">From date</label>
-                        <DatePickerField
-                            id="filter-from"
-                            minDate="1900-01-01"
-                            maxDate="9999-12-31"
-                            required
-                            value={draft.from}
-                            onChange={nextFrom => {
-                                setDraft(current => ({ ...current, from: nextFrom }));
-                                setError('');
-                            }}
-                        />
-                    </div>
-                    <div className="dashboard-field">
-                        <label htmlFor="filter-to">To date</label>
-                        <DatePickerField
-                            id="filter-to"
-                            minDate="1900-01-01"
-                            maxDate="9999-12-31"
-                            required
-                            value={draft.to}
-                            onChange={nextTo => {
-                                setDraft(current => ({ ...current, to: nextTo }));
-                                setError('');
-                            }}
-                        />
-                    </div>
-                </>
-            )}
-
             <div className="dashboard-field">
                 <label htmlFor="filter-bank">Bank</label>
                 <select
@@ -259,6 +225,19 @@ export function FilterPanel({
                 >
                     <option value="">All banks</option>
                     {banks.map(bank => <option key={bank._id} value={bank._id}>{bank.name}</option>)}
+                </select>
+            </div>
+
+            <div className="dashboard-field">
+                <label htmlFor="filter-currency">Currency</label>
+                <select
+                    id="filter-currency"
+                    className="dashboard-input"
+                    value={draft.currency}
+                    onChange={event => setDraft(current => ({ ...current, currency: event.target.value }))}
+                >
+                    <option value="">All currencies</option>
+                    {SUPPORTED_CURRENCIES.map(code => <option key={code} value={code}>{code}</option>)}
                 </select>
             </div>
 
@@ -293,45 +272,49 @@ export function FilterPanel({
                 <button type="submit" className="dashboard-primary">Apply</button>
                 <button type="button" className="dashboard-secondary" onClick={reset}>Reset</button>
             </div>
-
-            {error && <p className="dashboard-field-error dashboard-filter-error" role="alert">{error}</p>}
         </form>
     );
+}
+
+export function formatSummaryAmount(
+    value: number | undefined,
+    currency?: CurrencyCode,
+    signed?: boolean,
+): string {
+    if (value === undefined) return '—';
+    const explicitCurrency = currency && currency !== DEFAULT_CURRENCY ? currency : undefined;
+    if (explicitCurrency) {
+        return signed
+            ? formatSignedMoney(value, explicitCurrency)
+            : formatMoney(value, explicitCurrency);
+    }
+    if (signed) {
+        if (value > 0) return `+${NUMBER_FORMAT.format(value)}`;
+        if (value < 0) return `−${NUMBER_FORMAT.format(Math.abs(value))}`;
+        return NUMBER_FORMAT.format(0);
+    }
+    return NUMBER_FORMAT.format(value);
 }
 
 export function SummaryCard({
     kind,
     label,
-    totalLabel,
     caption,
     signed,
+    currency,
     value,
-    total,
 }: {
     kind: 'balance' | 'income' | 'expense';
     label: string;
-    totalLabel?: string;
     caption?: string;
     signed?: boolean;
+    currency?: CurrencyCode;
     value?: number;
-    total?: number;
 }) {
     const Icon = kind === 'balance' ? LuWallet : kind === 'income' ? LuArrowDownLeft : LuArrowUpRight;
     const isPositive = value !== undefined && value > 0;
     const isNegative = value !== undefined && value < 0;
-
-    let formattedValue = '—';
-    if (value !== undefined) {
-        if (signed) {
-            formattedValue = isPositive
-                ? `+${NUMBER_FORMAT.format(value)}`
-                : isNegative
-                    ? `−${NUMBER_FORMAT.format(Math.abs(value))}`
-                    : NUMBER_FORMAT.format(0);
-        } else {
-            formattedValue = NUMBER_FORMAT.format(value);
-        }
-    }
+    const formattedValue = formatSummaryAmount(value, currency, signed);
 
     return (
         <div className={`dashboard-metric dashboard-metric--${kind}`}>
@@ -346,13 +329,7 @@ export function SummaryCard({
             >
                 {formattedValue}
             </strong>
-            {totalLabel && (
-                <div className="dashboard-metric-total">
-                    <span>{totalLabel}</span>
-                    <span>{total === undefined ? '—' : NUMBER_FORMAT.format(total)}</span>
-                </div>
-            )}
-            {!totalLabel && caption && (
+            {caption && (
                 <div className="dashboard-metric-total">
                     <span>{caption}</span>
                 </div>
@@ -411,7 +388,13 @@ export function DeleteConfirmation({
                     <span>{formatDisplayDate(entry.date)}{entry.bankName?.trim() && ` · ${entry.bankName.trim()}`}</span>
                 </div>
                 <strong className="dashboard-transaction-amount" data-type={isIncome ? 'income' : 'expense'}>
-                    {isIncome ? '+' : '−'}{NUMBER_FORMAT.format(entry.amount)}
+                    {(() => {
+                        const entryCurrency = normalizeCurrency(entry.currency);
+                        const formatted = entryCurrency !== DEFAULT_CURRENCY
+                            ? formatMoney(entry.amount, entryCurrency)
+                            : NUMBER_FORMAT.format(entry.amount);
+                        return `${isIncome ? '+' : '−'}${formatted}`;
+                    })()}
                 </strong>
             </div>
             <div className="dashboard-delete-actions">

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import { ImportJob, RowResult } from '../../Models/StatementImport';
+import { CurrencyCode, DEFAULT_CURRENCY, fromMinorUnits, toMinorUnits } from '../../Utils/currency';
 import { ImportRow, RowIssue } from '../../Validation/ValidateStatementImport';
 
 export interface DuplicateMatch {
@@ -8,6 +9,8 @@ export interface DuplicateMatch {
     amountDate: string;
     amountType: ImportRow['amountType'];
     amount: number;
+    currency: CurrencyCode;
+    amountMinor: string;
     description: string;
     reference?: string;
 }
@@ -20,12 +23,14 @@ export interface PreviewRow {
     matches: DuplicateMatch[];
     matchCount?: number;
     matchHash?: string;
+    sourceConflict?: boolean;
     transactionId?: string;
 }
 
 export interface BankScope {
     user: Types.ObjectId;
     bankId: Types.ObjectId;
+    currency: CurrencyCode;
 }
 
 export type JobView = ImportJob & { interrupted?: boolean };
@@ -43,8 +48,21 @@ export class ImportError extends Error {
     }
 }
 
+/** Converts an amount to integer minor units for exact arithmetic in the given currency. */
+export const toMinor = (amount: number, currency: CurrencyCode = DEFAULT_CURRENCY): number => (
+    toMinorUnits(amount, currency)
+);
+
+export const fromMinor = (minor: number | string | bigint, currency: CurrencyCode = DEFAULT_CURRENCY): number => (
+    fromMinorUnits(minor, currency)
+);
+
+export function importErrorName(error: unknown): string {
+    return error instanceof Error && /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(error.name) ? error.name : 'UnknownError';
+}
+
 /** Converts rupees to integer paise to avoid floating-point rounding drift. */
-export const toPaise = (amount: number): number => Math.round(amount * 100);
+export const toPaise = (amount: number): number => toMinorUnits(amount, DEFAULT_CURRENCY);
 
 export const sha256Json = (input: unknown): string => (
     createHash('sha256').update(JSON.stringify(input)).digest('hex')

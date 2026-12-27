@@ -1,35 +1,49 @@
 import { userAmountModel } from '../../Models/Amount';
-import { ImportJob, ImportSummary, RowResult, StoredRow, statementImportModel } from '../../Models/StatementImport';
+import { ImportJob, ImportSummary, ImportSummaryMinor, RowResult, StoredRow, statementImportModel } from '../../Models/StatementImport';
+import { CurrencyCode, DEFAULT_CURRENCY, normalizeCurrency, sumMinorUnits } from '../../Utils/currency';
 import { amountFields } from '../TransactionFields';
 import { ImportLease, renewImportLease } from './lease';
 import { analyzeRows, findExactImportedRows, isPreviewStale } from './preview';
-import { IMPORT_CHUNK_SIZE, ImportError, isRetryableRow, toPaise } from './types';
+import { fromMinor, IMPORT_CHUNK_SIZE, ImportError, importErrorName, isRetryableRow } from './types';
 
-export function summarizeJob(results: RowResult[], from: string, to: string): ImportSummary {
+export function summarizeJob(
+    results: RowResult[],
+    from: string,
+    to: string,
+    currency: CurrencyCode = DEFAULT_CURRENCY,
+): { summary: ImportSummary; summaryMinor: ImportSummaryMinor } {
     const counts = { pending: 0, inserted: 0, already_imported: 0, failed: 0, needs_review: 0 };
-    let incomePaise = 0;
-    let expensesPaise = 0;
-
-    for (const row of results) {
-        counts[row.status]++;
-        if (row.status === 'inserted') {
-            if (row.amountType === 'Credit') incomePaise += toPaise(row.amount);
-            else expensesPaise += toPaise(row.amount);
-        }
-    }
+    for (const row of results) counts[row.status]++;
+    const summaryMinor = summarizeJobMinor(results, currency);
 
     return {
-        submitted: results.length,
-        inserted: counts.inserted,
-        pending: counts.pending,
-        alreadyImported: counts.already_imported,
-        failed: counts.failed,
-        needsReview: counts.needs_review,
-        incomeAdded: incomePaise / 100,
-        expensesAdded: expensesPaise / 100,
-        netAdded: (incomePaise - expensesPaise) / 100,
-        from,
-        to,
+        summary: {
+            submitted: results.length,
+            inserted: counts.inserted,
+            pending: counts.pending,
+            alreadyImported: counts.already_imported,
+            failed: counts.failed,
+            needsReview: counts.needs_review,
+            incomeAdded: fromMinor(summaryMinor.incomeAddedMinor, currency),
+            expensesAdded: fromMinor(summaryMinor.expensesAddedMinor, currency),
+            netAdded: fromMinor(summaryMinor.netAddedMinor, currency),
+            from,
+            to,
+        },
+        summaryMinor,
+    };
+}
+
+export function summarizeJobMinor(
+    results: RowResult[],
+    currency: CurrencyCode = DEFAULT_CURRENCY,
+): ImportSummaryMinor {
+    const { credit, debit, net } = sumMinorUnits(results.filter(row => row.status === 'inserted'), currency);
+
+    return {
+        incomeAddedMinor: credit.toString(),
+        expensesAddedMinor: debit.toString(),
+        netAddedMinor: net.toString(),
     };
 }
 
@@ -42,7 +56,8 @@ export async function syncConfirmedRows(
     candidates: StoredRow[],
     resultsById: Map<string, RowResult>,
 ): Promise<StoredRow[]> {
-    const exact = await findExactImportedRows(job, candidates);
+    const currency = normalizeCurrency(job.currency);
+    const exact = await findExactImportedRows({ user: job.user, bankId: job.bankId, currency }, candidates);
     const missing: StoredRow[] = [];
 
     for (const row of candidates) {
@@ -61,8 +76,10 @@ export async function syncConfirmedRows(
 }
 
 async function persistJobProgress(job: ImportJob, lease: ImportLease, finalize = false): Promise<void> {
-    await renewImportLease(lease);
-    job.summary = summarizeJob(job.rowResults, job.summary.from, job.summary.to);
+    // Intermediate updates are fenced by the token. The lease was renewed just before the bulk write.
+    if (finalize) await renewImportLease(lease);
+    const currency = normalizeCurrency(job.currency);
+    Object.assign(job, summarizeJob(job.rowResults, job.summary.from, job.summary.to, currency));
 
     if (finalize) {
         const hasUnfinished = job.summary.pending || job.summary.failed || job.summary.needsReview;
@@ -76,6 +93,7 @@ async function persistJobProgress(job: ImportJob, lease: ImportLease, finalize =
             $set: {
                 rowResults: job.rowResults,
                 summary: job.summary,
+                summaryMinor: job.summaryMinor,
                 status: job.status,
                 rows: job.rows,
                 completedAt: job.completedAt,
@@ -102,7 +120,8 @@ async function filterRecoverableRows(
 
     // First, confirm any rows that were actually saved before the interruption.
     const unconfirmed = await syncConfirmedRows(job, pendingRows, resultsById);
-    const preview = await analyzeRows(job, unconfirmed, job._id);
+    const currency = normalizeCurrency(job.currency);
+    const preview = await analyzeRows({ user: job.user, bankId: job.bankId, currency }, unconfirmed, job.statementHash, job._id);
 
     const exactDuringPreview = unconfirmed.filter((_row, index) => preview[index].status === 'already_imported');
     if (exactDuringPreview.length) {
@@ -128,6 +147,7 @@ export async function processImportJob(
     lease: ImportLease,
     isRecovery: boolean,
 ): Promise<ImportJob> {
+    const currency = normalizeCurrency(job.currency);
     const resultsById = new Map(job.rowResults.map(row => [row.sourceRowId, row]));
     let pending = job.rows.filter(row => isRetryableRow(resultsById.get(row.sourceRowId)!));
 
@@ -143,10 +163,12 @@ export async function processImportJob(
             const filter = { user: job.user, importBankId: job.bankId, importKey: row.importKey };
             const fields = {
                 ...filter,
-                ...amountFields(row),
+                ...amountFields(row, currency),
                 bankId: job.bankId,
                 bankName: job.bankName,
                 importId: job._id,
+                importStatementHash: job.statementHash,
+                importSourceRowId: row.sourceRowId,
                 importReference: row.reference || undefined,
                 createdAt: now,
                 updatedAt: now,
@@ -158,8 +180,16 @@ export async function processImportJob(
         await renewImportLease(lease);
         try {
             await userAmountModel.bulkWrite(operations, { ordered: false, timestamps: false });
-        } catch {
+        } catch (error) {
             // A rejected or interrupted bulk write may still have persisted a subset of rows.
+            const mongoCode = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'number'
+                && Number.isSafeInteger(error.code) ? error.code : undefined;
+            console.warn('Statement import bulk write failed:', {
+                importId: job._id.toHexString(),
+                chunk: Math.floor(i / IMPORT_CHUNK_SIZE) + 1,
+                error: importErrorName(error),
+                ...(mongoCode !== undefined && { code: mongoCode }),
+            });
         }
 
         const missing = await syncConfirmedRows(job, chunk, resultsById);

@@ -10,6 +10,7 @@ export interface RowResult {
     importKey: string;
     status: ImportRowStatus;
     amount: number;
+    amountMinor?: string;
     amountType: ImportRow['amountType'];
     transactionId?: Types.ObjectId;
     reason?: string;
@@ -29,6 +30,12 @@ export interface ImportSummary {
     to: string;
 }
 
+export interface ImportSummaryMinor {
+    incomeAddedMinor: string;
+    expensesAddedMinor: string;
+    netAddedMinor: string;
+}
+
 export interface ImportJob extends Omit<ImportEnvelope, 'bankId'> {
     _id: Types.ObjectId;
     user: Types.ObjectId;
@@ -40,6 +47,7 @@ export interface ImportJob extends Omit<ImportEnvelope, 'bankId'> {
     rows: StoredRow[];
     rowResults: RowResult[];
     summary: ImportSummary;
+    summaryMinor?: ImportSummaryMinor;
     processingToken?: string;
     createdAt: Date;
     updatedAt: Date;
@@ -53,6 +61,7 @@ const rowResult = new Schema<RowResult>({
     transactionId: Schema.Types.ObjectId,
     reason: String,
     amount: { type: Number, required: true },
+    amountMinor: String,
     amountType: { type: String, enum: ['Debit', 'Credit'], required: true },
 }, { _id: false });
 
@@ -61,6 +70,7 @@ const storedRow = new Schema<StoredRow>({
     importKey: { type: String, required: true },
     amountDate: { type: String, required: true },
     amount: { type: Number, required: true },
+    amountMinor: String,
     amountType: { type: String, enum: ['Debit', 'Credit'], required: true },
     description: String,
     reference: String,
@@ -85,7 +95,11 @@ const schema = new Schema<ImportJob>({
     rowResults: { type: [rowResult], required: true },
     summary: {
         submitted: Number, inserted: Number, alreadyImported: Number, pending: Number, failed: Number, needsReview: Number,
-        incomeAdded: Number, expensesAdded: Number, netAdded: Number, from: String, to: String,
+        incomeAdded: Number, expensesAdded: Number, netAdded: Number,
+        from: String, to: String,
+    },
+    summaryMinor: {
+        incomeAddedMinor: String, expensesAddedMinor: String, netAddedMinor: String,
     },
     processingToken: String,
     completedAt: Date,

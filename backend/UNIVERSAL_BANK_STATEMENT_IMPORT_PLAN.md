@@ -2,6 +2,16 @@
 
 Implementation handoff for Income Calculator. Read this document with the current repository and the original [bank statement import specification](BANK_STATEMENT_IMPORT_PLAN.md).
 
+For the current checkout, verification results, and next implementation prompt, start with the [PDF import handoff note](BANK_STATEMENT_IMPORT_HANDOFF.md).
+
+The initial OCR implementation uses Tesseract.js and its English language model from the app origin. The import screen provides local source-page inspection, rotation and higher-resolution retries, explicit exclusions, and scanned-value review. In the import API, scanned row identifiers use `p<page>-o<y>-<x>`, with position measured in the original PDF on a 0–10,000 scale. The API accepts existing text row IDs and flags nearby scanned positions for duplicate review.
+
+Manual recovery is available during page review. A user marks a visible transaction, enters its details and optional running balance, and checks the page after completing recovery. Manual rows use `p<page>-m<y>-<x>` in the same original PDF coordinates as OCR rows. The review recalculates available balances and totals after recovery or editing, and links matching saved rows to the regular transaction editor.
+
+Custom table regions and headers can now be marked during review. The selection applies to one page and feeds its cropped text or OCR tokens into the existing column mapper. The user may mark other pages independently or restore automatic extraction. Region geometry and header labels stay in the active browser draft.
+
+Remaining work includes reusable mappings, redacted bank-layout coverage, and multi-currency accounting.
+
 ## 1. Goal and delivery order
 
 Give statements from different banks a path through automatic extraction, guided column mapping, or assisted review. A user should be able to select an account and a PDF, unlock it with the PDF password if required, review what was extracted, and save the selected transactions in bulk. Show exactly which pages and rows still need attention.
@@ -30,7 +40,7 @@ The project uses React, Vite, PDF.js, Express, Joi, and Mongoose. The entry poin
 
 Before changing code, check `git status`, run the existing suites, and confirm the browser route opens. Keep unrelated working changes and user data intact. Supply synthetic or explicitly authorized redacted PDFs for this handoff. Keep personal statements, passwords, environment files, and service credentials out of the handoff.
 
-At the last implementation check, both builds passed along with 26 frontend tests, 10 backend unit tests, and 6 MongoDB integration tests. Playwright verified guided column mapping at a 320 px viewport. Rerun these checks in the handed-off checkout.
+The [handoff note](BANK_STATEMENT_IMPORT_HANDOFF.md#verified-baseline) records the latest test counts and browser checks. Rerun the checks in the handed-off checkout.
 
 ## 3. Phase 1 — Local OCR and mixed PDFs
 
@@ -181,4 +191,4 @@ Run `npm.cmd test` and `npm.cmd run build` from both `backend` and `front-end`. 
 
 ## 10. Prompt to pass to the next implementer
 
-> Implement the first release from `backend/UNIVERSAL_BANK_STATEMENT_IMPORT_PLAN.md` in the current Income Calculator workspace. Start with local OCR for scanned and mixed INR PDFs, page-level review, and the golden fixture. Reuse the existing import preview, confirmation, duplicate checks, history, and retry paths. Keep the PDF, its password, page images, and raw OCR text in the browser. Preserve existing text-only source IDs and validate OCR replay. Run both builds, both test suites, the real MongoDB integration suite, and an isolated Playwright workflow. Report verified layouts, expected totals, and the remaining phases. Use synthetic or explicitly authorized redacted statements.
+Use the [current handoff and copyable prompt](BANK_STATEMENT_IMPORT_HANDOFF.md#copyable-prompt-for-the-next-ai). The next implementation is Phase 3, starting with reusable mappings for each saved bank.

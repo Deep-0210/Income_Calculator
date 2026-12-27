@@ -1,3 +1,5 @@
+import type { CurrencyCode } from '../../Utils/currency';
+
 export interface StatementRow {
     sourceRowId: string;
     amountDate: string;
@@ -5,6 +7,23 @@ export interface StatementRow {
     reference?: string;
     amountType: 'Debit' | 'Credit';
     amount: number;
+    amountMinor?: string;
+}
+
+export interface PagePosition {
+    x: number;
+    y: number;
+}
+
+export interface RowEvidence {
+    position?: PagePosition;
+    runningPaise?: number;
+}
+
+export interface RecoveredRow {
+    row: StatementRow;
+    position: PagePosition;
+    runningPaise?: number;
 }
 
 export interface PositionedText {
@@ -14,6 +33,11 @@ export interface PositionedText {
     y: number;
     width: number;
     height: number;
+    source?: 'native' | 'ocr';
+    confidence?: number;
+    locator?: string;
+    position?: PagePosition;
+    conflicts?: boolean;
 }
 
 export interface StatementIssue {
@@ -21,6 +45,24 @@ export interface StatementIssue {
     sourceRowId?: string;
     message: string;
     sourceExcerpt?: string;
+    blocksRow?: boolean;
+    reconciliation?: boolean;
+    reconciliationUnavailable?: boolean;
+    pageReview?: boolean;
+}
+
+export type StatementReadProgress = {
+    page: number;
+    total: number;
+    phase: 'text' | 'ocr';
+    fraction?: number;
+};
+
+export interface StatementPage {
+    page: number;
+    rotation: number;
+    status: 'read' | 'needs-review' | 'no-transactions' | 'excluded';
+    source: 'native' | 'ocr' | 'mixed';
 }
 
 type StatementParserId = 'hdfc-text' | 'inr-savings-statement' | 'generic-text-statement';
@@ -29,6 +71,7 @@ export interface ParsedStatement {
     parserId: StatementParserId;
     parserVersion: '1';
     statementHash: string;
+    currency?: CurrencyCode;
     detectedCurrency: string | null;
     maskedAccountHint?: string;
     statementFrom?: string;
@@ -40,6 +83,7 @@ export interface ParsedStatement {
     reconciled: boolean;
     rows: StatementRow[];
     issues: StatementIssue[];
+    evidence?: Record<string, RowEvidence>;
 }
 
 export interface StatementParser {
@@ -52,7 +96,7 @@ export interface ImportEnvelope {
     statementHash: string;
     parserId: StatementParserId;
     parserVersion: '1';
-    currency: 'INR';
+    currency: CurrencyCode;
     statementFrom?: string;
     statementTo?: string;
 }
@@ -62,9 +106,11 @@ export interface PreviewRow {
     status: 'ready' | 'possible_duplicate' | 'already_imported' | 'invalid';
     selectedByDefault: boolean;
     issues: { field: string; code: string; message: string }[];
-    matches: (Omit<StatementRow, 'sourceRowId'> & { transactionId: string })[];
+    matches: (Omit<StatementRow, 'sourceRowId'> & { transactionId: string; currency?: CurrencyCode; amountMinor?: string })[];
     matchCount?: number;
     matchHash?: string;
+    sourceConflict?: boolean;
+    transactionId?: string;
 }
 
 export type ConfirmedRow = StatementRow & { allowPossibleDuplicate?: boolean; acknowledgedMatchHash?: string };
@@ -76,6 +122,7 @@ export interface ImportHistoryItem {
     requestId: string;
     bankId: string;
     bankName: string;
+    currency?: CurrencyCode;
     statementFrom?: string;
     statementTo?: string;
     status: ImportStatus;
@@ -89,7 +136,7 @@ export interface ImportHistoryItem {
     completedAt?: string;
 }
 
-export interface ImportResult extends ImportHistoryItem, ImportEnvelope {
+export interface ImportResult extends Omit<ImportHistoryItem, 'currency'>, ImportEnvelope {
     Message: string;
     retryable: boolean;
     summary: {
@@ -104,6 +151,11 @@ export interface ImportResult extends ImportHistoryItem, ImportEnvelope {
         netAdded: number;
         from: string;
         to: string;
+    };
+    summaryMinor?: {
+        incomeAddedMinor: string;
+        expensesAddedMinor: string;
+        netAddedMinor: string;
     };
     rows: {
         sourceRowId: string;
@@ -120,4 +172,55 @@ export interface ImportHistory {
     totalCount: number;
     totalPages: number;
     imports: ImportHistoryItem[];
+}
+
+export type SavedHeaderRole =
+    | 'date'
+    | 'valueDate'
+    | 'description'
+    | 'reference'
+    | 'debit'
+    | 'credit'
+    | 'amount'
+    | 'direction'
+    | 'balance'
+    | 'unknown';
+
+export type SavedAmountMode = 'separate' | 'typed' | 'signed';
+export type SavedDateOrder = 'day-first' | 'month-first' | 'as-written';
+
+export interface SavedColumnStructure {
+    role: SavedHeaderRole;
+    x: number;
+    right: number;
+}
+
+export interface SavedColumnMapping {
+    mode: SavedAmountMode;
+    dateOrder: SavedDateOrder;
+    date: number;
+    description?: number;
+    reference?: number;
+    debit?: number;
+    credit?: number;
+    amount?: number;
+    direction?: number;
+    balance?: number;
+}
+
+export interface SavedMappingPayload {
+    schemaVersion: '1';
+    parserId: 'generic-text-statement';
+    parserVersion: '1';
+    hasHeader: boolean;
+    columns: SavedColumnStructure[];
+    mapping: SavedColumnMapping;
+}
+
+export interface SavedBankMapping extends SavedMappingPayload {
+    _id: string;
+    bankId: string;
+    signature: string;
+    createdAt: string;
+    updatedAt: string;
 }

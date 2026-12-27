@@ -1,5 +1,6 @@
-import { ReactNode, useState } from 'react';
-import { LuLogOut } from 'react-icons/lu';
+import { MouseEvent, ReactNode, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { LuFileUp, LuLayoutDashboard, LuLogOut } from 'react-icons/lu';
 import { toast } from 'react-toastify';
 import { apiRequest, errorMessage } from '../Service/Service';
 import { MessageResponse, UserProfile } from './Types/Type';
@@ -17,8 +18,18 @@ export default function DashboardShell({ profile, onProfileChange, onLogout, con
     confirmNavigation?: (action: () => void) => void;
     children: ReactNode;
 }) {
+    const location = useLocation();
+    const navigate = useNavigate();
     const [loggingOut, setLoggingOut] = useState(false);
     const [profileOpen, setProfileOpen] = useState(false);
+
+    const onImportRoute = location.pathname.startsWith('/dashboard/import');
+
+    function handleNavClick(event: MouseEvent<HTMLAnchorElement>, target: string) {
+        if (!confirmNavigation || location.pathname === target) return;
+        event.preventDefault();
+        confirmNavigation(() => navigate(target));
+    }
 
     async function logout() {
         setLoggingOut(true);
@@ -39,9 +50,35 @@ export default function DashboardShell({ profile, onProfileChange, onLogout, con
         <div className="dashboard-page">
             <header className="dashboard-header">
                 <div className="dashboard-header-inner">
-                    <div className="dashboard-brand">
-                        <img src="/logo192.png" alt="" width={40} height={40} />
-                        <span>Income Calculator</span>
+                    <div className="dashboard-header-left">
+                        <Link
+                            to="/dashboard"
+                            className="dashboard-brand"
+                            onClick={event => handleNavClick(event, '/dashboard')}
+                        >
+                            <img src="/logo192.png" alt="" width={40} height={40} />
+                            <span>Income Calculator</span>
+                        </Link>
+                        <nav className="dashboard-nav" aria-label="Primary">
+                            <Link
+                                to="/dashboard"
+                                className="dashboard-nav-link"
+                                aria-current={!onImportRoute ? 'page' : undefined}
+                                onClick={event => handleNavClick(event, '/dashboard')}
+                            >
+                                <LuLayoutDashboard aria-hidden="true" />
+                                <span>Overview</span>
+                            </Link>
+                            <Link
+                                to="/dashboard/import"
+                                className="dashboard-nav-link"
+                                aria-current={onImportRoute ? 'page' : undefined}
+                                onClick={event => handleNavClick(event, '/dashboard/import')}
+                            >
+                                <LuFileUp aria-hidden="true" />
+                                <span>Import statement</span>
+                            </Link>
+                        </nav>
                     </div>
                     <div className="dashboard-header-actions">
                         <button type="button" className="dashboard-profile-button" aria-label="Edit profile" aria-expanded={profileOpen} aria-controls={profileOpen ? 'profile-editor' : undefined} onClick={() => setProfileOpen(open => !open)}>

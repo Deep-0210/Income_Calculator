@@ -5,7 +5,7 @@ import { clearSession, getSession, sessionVersionFilter } from '../Security/sess
 
 export async function validateToken(req: Request, res: Response, next: NextFunction): Promise<void> {
     const session = getSession(req);
-    const user = session ? await userRegisterModel.findById(session.userId).select('email name sessionVersion').lean() : null;
+    const user = session ? await userRegisterModel.findById(session.userId).select('email name sessionVersion legacyBanksLinked').lean() : null;
     const version = user?.sessionVersion ?? 0;
     const active = user && session && await sessionModel.exists({
         _id: session.sessionId,
@@ -23,5 +23,6 @@ export async function validateToken(req: Request, res: Response, next: NextFunct
     res.locals.userName = user.name ?? '';
     res.locals.sessionId = session.sessionId;
     res.locals.sessionVersion = version;
+    res.locals.legacyBanksLinked = user.legacyBanksLinked === true;
     next();
 }

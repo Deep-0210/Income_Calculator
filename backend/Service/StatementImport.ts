@@ -12,7 +12,8 @@ import {
 import { formatHistoryItem, formatJobResult, refreshJobStatus } from './StatementImport/presenter';
 import { analyzeRows, isPreviewStale, requireOwnedBank, splitAndValidateRows } from './StatementImport/preview';
 import { processImportJob, summarizeJob } from './StatementImport/processor';
-import { ImportError, isRetryableRow, PreviewRow, sha256Json, toPaise } from './StatementImport/types';
+import { fromMinor, ImportError, isRetryableRow, PreviewRow, sha256Json, toMinor } from './StatementImport/types';
+import { CurrencyCode, sumMinorUnits } from '../Utils/currency';
 
 export { ImportError, PreviewRow };
 
@@ -23,7 +24,8 @@ function buildRequestDigest(envelope: ImportEnvelope, rows: StoredRow[]): string
             row.sourceRowId,
             row.amountDate,
             row.amountType,
-            toPaise(row.amount),
+            // Keep the numeric per-row value for compatibility with existing request digests.
+            row.amountMinor ? Number(row.amountMinor) : toMinor(row.amount, envelope.currency),
             row.description,
             row.reference ?? '',
             Boolean(row.allowPossibleDuplicate),
@@ -56,30 +58,35 @@ async function requireImportJob(user: Types.ObjectId, id: string): Promise<Impor
 }
 
 export async function previewImport(user: Types.ObjectId, request: ImportRequest) {
-    const bank = await requireOwnedBank(user, request.bankId);
+    const bank = await requireOwnedBank(user, request.bankId, request.currency);
     const { valid, invalid } = splitAndValidateRows(request, false);
-    const analyzed = await analyzeRows({ user, bankId: bank._id }, valid);
+    const analyzed = await analyzeRows({ user, bankId: bank._id, currency: bank.currency }, valid, request.statementHash);
 
     // Preserve the original row order from the request.
     const byId = new Map([...analyzed, ...invalid].map(row => [row.sourceRowId, row]));
     const rows = request.rows.map(raw => byId.get((raw as ImportRow).sourceRowId)!);
 
-    const incomePaise = valid.reduce((sum, row) => sum + (row.amountType === 'Credit' ? toPaise(row.amount) : 0), 0);
-    const expensesPaise = valid.reduce((sum, row) => sum + (row.amountType === 'Debit' ? toPaise(row.amount) : 0), 0);
+    const { credit: incomeMinor, debit: expensesMinor, net: netMinor } = sumMinorUnits(valid, bank.currency);
 
     return {
         bankId: bank._id,
         bankName: bank.name,
+        currency: bank.currency,
         rows,
         summary: {
             submitted: rows.length,
             ready: analyzed.filter(row => row.status === 'ready').length,
             possibleDuplicates: analyzed.filter(row => row.status === 'possible_duplicate').length,
             alreadyImported: analyzed.filter(row => row.status === 'already_imported').length,
-            invalid: invalid.length,
-            income: incomePaise / 100,
-            expenses: expensesPaise / 100,
-            net: (incomePaise - expensesPaise) / 100,
+            invalid: rows.filter(row => row.status === 'invalid').length,
+            income: fromMinor(incomeMinor, bank.currency),
+            expenses: fromMinor(expensesMinor, bank.currency),
+            net: fromMinor(netMinor, bank.currency),
+        },
+        summaryMinor: {
+            incomeMinor: incomeMinor.toString(),
+            expensesMinor: expensesMinor.toString(),
+            netMinor: netMinor.toString(),
         },
     };
 }
@@ -99,8 +106,8 @@ export async function confirmImport(user: Types.ObjectId, request: ImportRequest
     const existing = await statementImportModel.findOne(idempotencyKey).lean();
     if (existing) return replayExistingImport(existing, requestDigest);
 
-    const bank = await requireOwnedBank(user, bankId);
-    const scope = { user, bankId: bank._id };
+    const bank = await requireOwnedBank(user, bankId, currency);
+    const scope = { user, bankId: bank._id, currency: bank.currency as CurrencyCode };
     const importId = new Types.ObjectId();
 
     let lease: ImportLease;
@@ -116,7 +123,7 @@ export async function confirmImport(user: Types.ObjectId, request: ImportRequest
         const racing = await statementImportModel.findOne(idempotencyKey).lean();
         if (racing) return replayExistingImport(racing, requestDigest);
 
-        const preview = await analyzeRows(scope, rows);
+        const preview = await analyzeRows(scope, rows, request.statementHash);
         const staleRows = preview.filter((result, index) => isPreviewStale(rows[index], result));
         if (staleRows.length) {
             throw new ImportError(409, 'IMPORT_PREVIEW_STALE', 'Matching transactions have changed. Review the affected rows.', { rows: staleRows });
@@ -128,6 +135,7 @@ export async function confirmImport(user: Types.ObjectId, request: ImportRequest
                 sourceRowId: row.sourceRowId,
                 importKey: row.importKey,
                 amount: row.amount,
+                amountMinor: row.amountMinor ?? String(toMinor(row.amount, bank.currency)),
                 amountType: row.amountType,
                 status: match.status === 'already_imported' ? 'already_imported' : 'pending',
                 transactionId: match.transactionId ? new Types.ObjectId(match.transactionId) : undefined,
@@ -150,7 +158,7 @@ export async function confirmImport(user: Types.ObjectId, request: ImportRequest
                 processingToken: lease.token,
                 rows,
                 rowResults,
-                summary: summarizeJob(rowResults, sortedDates[0], sortedDates[sortedDates.length - 1]),
+                ...summarizeJob(rowResults, sortedDates[0], sortedDates[sortedDates.length - 1], bank.currency),
             });
             job = created.toObject();
         } catch (error) {
