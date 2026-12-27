@@ -113,6 +113,7 @@ function EmailChangeVerification({
 
 export default function ProfileEditor({ profile, onSaved, onCancel }: ProfileEditorProps) {
     const [pending, setPending] = useState<PendingEmailChange | null>(null);
+    const [serverEmailError, setServerEmailError] = useState('');
     const hasEmailChanged = (email: string) => normalizeEmail(email) !== normalizeEmail(profile.email);
 
     const form = useFormik({
@@ -143,6 +144,7 @@ export default function ProfileEditor({ profile, onSaved, onCancel }: ProfileEdi
         }),
         onSubmit: async (values, { setStatus, setFieldValue }) => {
             setStatus(undefined);
+            setServerEmailError('');
             try {
                 if (hasEmailChanged(values.email)) {
                     const email = normalizeEmail(values.email);
@@ -170,13 +172,17 @@ export default function ProfileEditor({ profile, onSaved, onCancel }: ProfileEdi
                 onSaved(updated);
                 toast.success('Profile updated.');
             } catch (error) {
-                setStatus(errorMessage(error));
+                if (error instanceof ApiError && error.status === 409) {
+                    setServerEmailError(error.message);
+                } else {
+                    setStatus(errorMessage(error));
+                }
             }
         },
     });
 
     const nameError = form.submitCount > 0 && form.errors.name;
-    const emailError = form.submitCount > 0 && form.errors.email;
+    const emailError = (form.submitCount > 0 && form.errors.email) || serverEmailError || undefined;
     const confirmEmailError = form.submitCount > 0 && form.errors.confirmEmail;
     const passwordError = form.submitCount > 0 && form.errors.password;
     const changingEmail = hasEmailChanged(form.values.email);
@@ -239,6 +245,10 @@ export default function ProfileEditor({ profile, onSaved, onCancel }: ProfileEdi
                             aria-invalid={!!emailError}
                             aria-describedby={emailError ? 'profile-email-error' : undefined}
                             {...form.getFieldProps('email')}
+                            onChange={event => {
+                                if (serverEmailError) setServerEmailError('');
+                                form.handleChange(event);
+                            }}
                         />
                         {emailError && <p id="profile-email-error" role="alert" className="dashboard-field-error">{emailError}</p>}
                     </div>

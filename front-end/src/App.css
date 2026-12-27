@@ -110,6 +110,41 @@ body, .signUpCard {
     color: var(--app-error);
 }
 
+.Toastify__toast-container.app-toast-container {
+    --toastify-color-light: var(--app-surface);
+    --toastify-color-dark: var(--app-surface);
+    --toastify-text-color-light: var(--app-text);
+    --toastify-text-color-dark: var(--app-text);
+    --toastify-color-info: var(--app-accent);
+    --toastify-color-success: var(--app-accent);
+    --toastify-color-warning: var(--app-error);
+    --toastify-color-error: var(--app-error);
+    --toastify-icon-color-info: var(--toastify-color-info);
+    --toastify-icon-color-success: var(--toastify-color-success);
+    --toastify-icon-color-warning: var(--toastify-color-warning);
+    --toastify-icon-color-error: var(--toastify-color-error);
+    --toastify-color-progress-light: var(--app-accent);
+    --toastify-color-progress-dark: var(--app-accent);
+    --toastify-color-progress-info: var(--toastify-color-info);
+    --toastify-color-progress-success: var(--toastify-color-success);
+    --toastify-color-progress-warning: var(--toastify-color-warning);
+    --toastify-color-progress-error: var(--toastify-color-error);
+}
+
+.app-toast-container .Toastify__toast {
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    font-family: inherit;
+}
+
+.app-toast-container .Toastify__toast--error {
+    border-color: var(--app-error-panel-border);
+    background: var(--app-error-background);
+    color: var(--app-error);
+}
+
+.app-toast-container .Toastify__close-button { color: var(--app-muted); }
+
 .signUpCard :is(button, a, input, select, textarea):focus-visible {
     outline: 2px solid var(--app-accent);
     outline-offset: 2px;
@@ -152,4 +187,27 @@ button:disabled {
     .app-loading-spinner {
         animation: none;
     }
+}
+
+/* Keep browser autofill aligned with light/dark theme surfaces across all inputs and states. */
+:is(input, textarea, select):is(:autofill, :-webkit-autofill),
+:is(input, textarea, select):is(:autofill, :-webkit-autofill):hover,
+:is(input, textarea, select):is(:autofill, :-webkit-autofill):focus,
+:is(input, textarea, select):is(:autofill, :-webkit-autofill):active {
+    -webkit-box-shadow: inset 0 0 0 100vmax var(--app-surface) !important;
+    box-shadow: inset 0 0 0 100vmax var(--app-surface) !important;
+    -webkit-text-fill-color: var(--app-text) !important;
+    caret-color: var(--app-text) !important;
+    color: var(--app-text) !important;
+    transition: background-color 999999s ease-in-out 0s, border-color 150ms ease;
+}
+
+:is(.dashboard-input, .app-input):is(:autofill, :-webkit-autofill):focus {
+    -webkit-box-shadow: inset 0 0 0 100vmax var(--app-surface), 0 0 0 3px var(--app-focus) !important;
+    box-shadow: inset 0 0 0 100vmax var(--app-surface), 0 0 0 3px var(--app-focus) !important;
+}
+
+:is(.dashboard-input, .app-input)[aria-invalid='true']:is(:autofill, :-webkit-autofill):focus {
+    -webkit-box-shadow: inset 0 0 0 100vmax var(--app-surface), 0 0 0 3px var(--app-error-ring) !important;
+    box-shadow: inset 0 0 0 100vmax var(--app-surface), 0 0 0 3px var(--app-error-ring) !important;
 }

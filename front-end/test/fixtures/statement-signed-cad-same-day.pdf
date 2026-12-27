@@ -1,0 +1,49 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [4 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 1011 >>
+stream
+BT /F1 10 Tf 1 0 0 1 42 745 Tm (Account currency: CAD) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 725 Tm (Opening balance: CA$ 1,000.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 690 Tm (Date \(MM/DD/YYYY\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 690 Tm (Description) Tj ET
+BT /F1 10 Tf 1 0 0 1 365 690 Tm (Amount \($\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 500 690 Tm (Balance \($\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 667 Tm (03/04/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 667 Tm (Card payment) Tj ET
+BT /F1 10 Tf 1 0 0 1 365 667 Tm (\(CA$ 125.50\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 500 667 Tm ($2,124.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 645 Tm (03/04/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 645 Tm (Invoice payment) Tj ET
+BT /F1 10 Tf 1 0 0 1 365 645 Tm ($+1,250.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 500 645 Tm ($2,250.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 170 625 Tm (Invoice 47) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 590 Tm (Closing balance: $2,124.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 570 Tm (Total debits: CA$ 125.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 42 550 Tm (Total credits: CA$ 1,250.00) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000338 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1400
+%%EOF

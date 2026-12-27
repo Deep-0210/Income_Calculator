@@ -1,5 +1,6 @@
 import { ParsedStatement, StatementParser, StatementRow } from '../../Components/Types/StatementImport';
 import { display, groupLines, isoDate, Line, lineText, money, statementMetadata } from './StatementText';
+import { scanValueNeedsReview } from './ScanLayout';
 
 const columns = [
     /^date$/,
@@ -46,7 +47,7 @@ export const hdfcStatement: StatementParser = {
         const result: Omit<ParsedStatement, 'statementHash'> = {
             ...metadata,
             parserId: 'hdfc-text', parserVersion: '1',
-            rows: [], issues: [], reconciled: false,
+            rows: [], issues: [], evidence: {}, reconciled: false,
         };
 
         for (const line of lines) {
@@ -88,12 +89,17 @@ export const hdfcStatement: StatementParser = {
                     if (previous && narration && !date) previous.description = redact(display(`${previous.description} ${narration}`));
                     continue;
                 }
-                const sourceRowId = `p${index + 1}-r${++ordinal}`;
+                ordinal++;
+                const { date: dateStart, narration: narrationStart } = header;
+                const dateItem = line.items.find(item => item.x >= dateStart - 3 && item.x < narrationStart - 3);
+                const sourceRowId = dateItem?.locator ?? `p${index + 1}-r${ordinal}`;
                 const amountDate = isoDate(date);
                 const blank = (text: string) => !text || /^[-–—]+$/u.test(text) || /^0+(?:\.00?)?$/.test(text);
                 const debit = blank(debitText) ? undefined : money(debitText, 'Debit');
                 const credit = blank(creditText) ? undefined : money(creditText, 'Credit');
                 const validAmount = blank(debitText) !== blank(creditText) && (debit ?? credit ?? 0) > 0;
+                const balance = money(balanceText, 'balance');
+                result.evidence![sourceRowId] = { position: dateItem?.position, runningPaise: balance };
                 previous = undefined;
                 const reference = header.reference === undefined ? undefined : redact(cell(line, header.reference, header.valueDate ?? header.debit)) || undefined;
                 if (!validAmount || !amountDate) {
@@ -103,19 +109,21 @@ export const hdfcStatement: StatementParser = {
                     });
                 }
                 if (!looksDated) continue;
+                if (scanValueNeedsReview(line.items)) {
+                    result.issues.push({ page: index + 1, sourceRowId, blocksRow: true, message: 'Check the scanned date and amounts against the source page, then save the row.' });
+                }
                 const row: StatementRow = {
                     sourceRowId, amountDate, description: redact(narration), reference,
                     amountType: debit !== undefined ? 'Debit' : 'Credit', amount: validAmount ? (debit ?? credit ?? 0) / 100 : 0,
                 };
                 result.rows.push(row);
                 previous = row;
-                const balance = money(balanceText, 'balance');
                 if (running !== undefined && validAmount && balance !== undefined && running + (credit ?? 0) - (debit ?? 0) !== balance) {
-                    result.issues.push({ page: index + 1, sourceRowId, message: 'This transaction does not match the change in the running balance.' });
+                    result.issues.push({ page: index + 1, sourceRowId, reconciliation: true, message: 'This transaction does not match the change in the running balance.' });
                 }
                 running = balance;
             }
-            if (!page.length) result.issues.push({ page: index + 1, message: 'This page contains no readable statement text.' });
+            if (!page.length) result.issues.push({ page: index + 1, pageReview: true, message: 'This page contains no readable statement text.' });
         }
 
         const credits = result.rows.reduce((sum, row) => sum + (row.amountType === 'Credit' ? Math.round(row.amount * 100) : 0), 0);
@@ -126,12 +134,12 @@ export const hdfcStatement: StatementParser = {
             if (expected === undefined) return;
             comparisons++;
             const difference = calculated - expected;
-            if (difference) result.issues.push({ page, message: `${label} ${difference < 0 ? 'fall short by' : 'exceed the statement by'} ${rupees(difference)}.` });
+            if (difference) result.issues.push({ page, reconciliation: true, message: `${label} ${difference < 0 ? 'fall short by' : 'exceed the statement by'} ${rupees(difference)}.` });
         };
         compare('Extracted deposits', credits, result.declaredCreditPaise);
         compare('Extracted withdrawals', debits, result.declaredDebitPaise);
         if (result.openingBalancePaise !== undefined) compare('Calculated closing totals', result.openingBalancePaise + credits - debits, result.closingBalancePaise);
-        if (!comparisons) result.issues.push({ page, message: 'Statement totals could not be verified automatically.' });
+        if (!comparisons) result.issues.push({ page, reconciliation: true, reconciliationUnavailable: true, message: 'Statement totals could not be verified automatically.' });
         result.reconciled = comparisons > 0 && result.issues.length === 0;
         return result;
     },

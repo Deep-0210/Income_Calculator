@@ -1,6 +1,7 @@
 import { ImportJob } from '../../Models/StatementImport';
+import { normalizeCurrency } from '../../Utils/currency';
 import { isLeaseActive } from './lease';
-import { summarizeJob, syncConfirmedRows } from './processor';
+import { summarizeJob, summarizeJobMinor, syncConfirmedRows } from './processor';
 import { isRetryableRow, JobView } from './types';
 
 export function formatHistoryItem(job: ImportJob) {
@@ -10,6 +11,7 @@ export function formatHistoryItem(job: ImportJob) {
         requestId: job.requestId,
         bankId: job.bankId,
         bankName: job.bankName,
+        currency: normalizeCurrency(job.currency),
         status: job.status,
         statementFrom: job.statementFrom,
         statementTo: job.statementTo,
@@ -37,6 +39,7 @@ export function formatJobResult(job: JobView) {
         ...formatHistoryItem(job),
         Message: message,
         summary: job.summary,
+        summaryMinor: job.summaryMinor ?? summarizeJobMinor(job.rowResults, normalizeCurrency(job.currency)),
         retryable: job.status === 'partial' && (Boolean(job.interrupted) || job.rowResults.some(isRetryableRow)),
         statementHash: job.statementHash,
         parserId: job.parserId,
@@ -83,6 +86,7 @@ export async function refreshJobStatus(job: JobView): Promise<JobView> {
         result.reason = 'IMPORT_INTERRUPTED';
     }
 
-    job.summary = summarizeJob(job.rowResults, job.summary.from, job.summary.to);
+    const currency = normalizeCurrency(job.currency);
+    Object.assign(job, summarizeJob(job.rowResults, job.summary.from, job.summary.to, currency));
     return job;
 }

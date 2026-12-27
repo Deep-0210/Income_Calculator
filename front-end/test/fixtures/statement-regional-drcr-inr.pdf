@@ -1,0 +1,58 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [4 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 1375 >>
+stream
+BT /F1 10 Tf 1 0 0 1 36 748 Tm (Synthetic Regional Bank Statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 728 Tm (Currency: INR) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 680 Tm (Posting Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 118 680 Tm (Value Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 200 680 Tm (Particulars) Tj ET
+BT /F1 10 Tf 1 0 0 1 355 680 Tm (Amount) Tj ET
+BT /F1 10 Tf 1 0 0 1 435 680 Tm (Dr/Cr) Tj ET
+BT /F1 10 Tf 1 0 0 1 490 680 Tm (Balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 656 Tm (01-Dec-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 118 656 Tm (01-Dec-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 200 656 Tm (Opening settle credit) Tj ET
+BT /F1 10 Tf 1 0 0 1 355 656 Tm (2,500.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 435 656 Tm (CR) Tj ET
+BT /F1 10 Tf 1 0 0 1 490 656 Tm (12,500.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 636 Tm (02-Dec-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 118 636 Tm (02-Dec-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 200 636 Tm (Utility debit) Tj ET
+BT /F1 10 Tf 1 0 0 1 355 636 Tm (450.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 435 636 Tm (DR) Tj ET
+BT /F1 10 Tf 1 0 0 1 490 636 Tm (12,049.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 616 Tm (03-Dec-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 118 616 Tm (03-Dec-2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 200 616 Tm (Merchant refund) Tj ET
+BT /F1 10 Tf 1 0 0 1 355 616 Tm (200.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 435 616 Tm (CR) Tj ET
+BT /F1 10 Tf 1 0 0 1 490 616 Tm (12,249.50) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 30 Tm (Page 1 of 1) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000212 00000 n 
+0000000338 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1764
+%%EOF

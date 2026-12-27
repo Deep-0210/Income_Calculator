@@ -1,4 +1,5 @@
 import { ParsedStatement, PositionedText, StatementParser } from '../../Components/Types/StatementImport';
+import { scanValueNeedsReview } from './ScanLayout';
 import { datePattern, display, groupLines, isoDate, lineText, money, statementMetadata } from './StatementText';
 
 const right = (item: PositionedText) => item.x + item.width;
@@ -69,10 +70,10 @@ function reconcile(result: Omit<ParsedStatement, 'statementHash'>, balances: Bal
         if (previous.balance === undefined || current.balance === undefined || current.delta === undefined) continue;
         compared++;
         if (previous.balance + current.delta !== current.balance) {
-            result.issues.push({ page: current.page, sourceRowId: current.sourceRowId, message: 'This transaction does not match the change in the running balance.' });
+            result.issues.push({ page: current.page, sourceRowId: current.sourceRowId, reconciliation: true, message: 'This transaction does not match the change in the running balance.' });
         }
     }
-    if (!compared) result.issues.push({ page: balances[0]?.page ?? 1, message: 'Running balances could not be verified automatically.' });
+    if (!compared) result.issues.push({ page: balances[0]?.page ?? 1, reconciliation: true, reconciliationUnavailable: true, message: 'Running balances could not be verified automatically.' });
     result.reconciled = compared > 0 && result.issues.length === 0;
 }
 
@@ -82,14 +83,14 @@ export const inrSavingsStatement: StatementParser = {
         const lines = pages.flatMap(page => groupLines(page).map(lineText));
         const { metadata, redact } = statementMetadata(lines);
         const result: Omit<ParsedStatement, 'statementHash'> = {
-            ...metadata, parserId: 'inr-savings-statement', parserVersion: '1', rows: [], issues: [], reconciled: false,
+            ...metadata, parserId: 'inr-savings-statement', parserVersion: '1', rows: [], issues: [], evidence: {}, reconciled: false,
         };
         const balances: BalanceCheck[] = [];
         for (const [index, items] of pages.entries()) {
             const page = index + 1;
             const header = readHeader(items);
             if (!header) {
-                result.issues.push({ page, message: 'The transaction table on this page could not be read.' });
+                result.issues.push({ page, pageReview: true, message: 'The transaction table on this page could not be read.' });
                 continue;
             }
 
@@ -99,7 +100,7 @@ export const inrSavingsStatement: StatementParser = {
             const starts = body.flatMap((item, position) => center(item) < header.referenceStart && datePattern.test(item.text.trim()) ? [position] : []);
             for (const [ordinal, start] of starts.entries()) {
                 const row = body.slice(start + 1, starts[ordinal + 1]);
-                const sourceRowId = `p${page}-r${ordinal + 1}`;
+                const sourceRowId = body[start].locator ?? `p${page}-r${ordinal + 1}`;
                 const amountDate = isoDate(body[start].text.trim());
                 const numeric = row.filter(item => right(item) >= header.moneyStart && item.y >= body[start].y - 2 && item.y <= body[start].y + 2);
                 const debitText = textOf(numeric.filter(item => right(item) < header.debitEnd));
@@ -114,13 +115,17 @@ export const inrSavingsStatement: StatementParser = {
                         : 'This row has an unreadable running balance.';
                     result.issues.push({ page, sourceRowId, message });
                 }
+                if (scanValueNeedsReview([body[start], ...numeric])) {
+                    result.issues.push({ page, sourceRowId, blocksRow: true, message: 'Check the scanned date and amounts against the source page, then save the row.' });
+                }
                 result.rows.push({
                     sourceRowId, amountDate, description: redact(description), reference: redact(reference) || undefined,
                     amountType: debit === undefined ? 'Credit' : 'Debit', amount: valid ? (debit ?? credit ?? 0) / 100 : 0,
                 });
+                result.evidence![sourceRowId] = { position: body[start].position, runningPaise: balance };
                 balances.push({ page, sourceRowId, date: amountDate, balance, delta: valid ? (credit ?? 0) - (debit ?? 0) : undefined });
             }
-            if (!starts.length) result.issues.push({ page, message: 'No dated transactions could be read on this page.' });
+            if (!starts.length) result.issues.push({ page, pageReview: true, message: 'No dated transactions could be read on this page.' });
         }
         reconcile(result, balances);
         return result;

@@ -6,6 +6,11 @@ const numericDate = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})$/;
 const yearFirst = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/;
 const dayName = /^(\d{1,2})[ ./-]+([a-z]{3,9})[ ./-]+(\d{2}|\d{4})$/i;
 const monthName = /^([a-z]{3,9})[ ./-]+(\d{1,2})(?:,)?[ ./-]+(\d{2}|\d{4})$/i;
+const printedDate = [yearFirst, numericDate, dayName, monthName].map(pattern => pattern.source.slice(1, -1)).join('|');
+const periodLine = new RegExp(
+    String.raw`\b(?:statement\s+period|period|statement\s+from)\s*[:=-]?\s*(?<from>${printedDate})\s*(?:[-–—]|\bto\b)\s*(?<to>${printedDate})\b`,
+    'i',
+);
 
 const dateOnly = (value: string) => value.trim().replace(suffix, '');
 
@@ -52,4 +57,21 @@ export function parseDate(value: string, order: DateOrder) {
     const valueIso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     const parsed = new Date(`${valueIso}T00:00:00Z`);
     return Number(year) >= 1900 && Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === valueIso ? valueIso : '';
+}
+
+export function statementPeriod(lines: string[]): { statementFrom?: string; statementTo?: string } {
+    for (const line of lines) {
+        const groups = periodLine.exec(line)?.groups;
+        if (!groups) continue;
+        const firstOrder = dateOrderEvidence(groups.from);
+        const lastOrder = dateOrderEvidence(groups.to);
+        const dayFirst = firstOrder === 'day-first' || lastOrder === 'day-first';
+        const monthFirst = firstOrder === 'month-first' || lastOrder === 'month-first';
+        if (dayFirst && monthFirst) continue;
+        const order = dayFirst ? 'day-first' : monthFirst ? 'month-first' : 'as-written';
+        const statementFrom = parseDate(groups.from, order);
+        const statementTo = parseDate(groups.to, order);
+        if (statementFrom && statementTo && statementFrom <= statementTo) return { statementFrom, statementTo };
+    }
+    return {};
 }

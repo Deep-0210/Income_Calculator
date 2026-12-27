@@ -1,10 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useFormik } from 'formik';
+import { useSearchParams } from 'react-router-dom';
 import * as yup from 'yup';
 import { toast } from 'react-toastify';
 import { LuArrowDownLeft, LuArrowUpRight, LuCheck, LuPlus } from 'react-icons/lu';
 import { apiRequest, errorMessage } from '../Service/Service';
 import { todayLocalDate } from '../Utils/browser';
+import {
+    amountPatternForCurrency,
+    currencyExponent,
+    DEFAULT_CURRENCY,
+    formatMoney,
+    normalizeCurrency,
+    SUPPORTED_CURRENCIES,
+    toMinorUnitString,
+} from '../Utils/currency';
 import BankEditor from './BankEditor';
 import DashboardShell, { DashboardSessionProps } from './DashboardShell';
 import DataPrint from './DataPrint';
@@ -15,14 +25,34 @@ const validationSchema = yup.object({
     userAmount: yup
         .string()
         .required('Amount is required')
-        .matches(/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/, 'Enter a positive amount with up to two decimal places')
-        .test('minimum', 'Enter at least 0.01', value => Number(value) >= 0.01)
+        .test('precision', function validateAmountPrecision(value) {
+            if (!value) return true;
+            const selectedCurrency = normalizeCurrency((this.parent as { currency?: string }).currency);
+            const pattern = amountPatternForCurrency(selectedCurrency);
+            if (!pattern.test(value)) {
+                const exp = currencyExponent(selectedCurrency);
+                const message = exp === 0
+                    ? `${selectedCurrency} amounts must be whole numbers with no decimals`
+                    : `Enter a positive amount with up to ${exp} decimal places`;
+                return this.createError({ message });
+            }
+            return true;
+        })
+        .test('minimum', 'Enter at least 0.01', function validateMinimum(value) {
+            const selectedCurrency = normalizeCurrency((this.parent as { currency?: string }).currency);
+            const min = currencyExponent(selectedCurrency) === 0 ? 1 : currencyExponent(selectedCurrency) === 3 ? 0.001 : 0.01;
+            if (Number(value) < min) {
+                return this.createError({ message: `Enter at least ${min}` });
+            }
+            return true;
+        })
         .test('maximum', 'Amount cannot exceed 1,000,000,000', value => Number(value) <= 1_000_000_000),
     amountType: yup
         .string()
         .oneOf(['Debit', 'Credit'], 'Select income or expense')
         .required('Transaction type is required'),
     bankId: yup.string().matches(/^([a-f0-9]{24})?$/i, 'Select a saved bank'),
+    currency: yup.string().oneOf(SUPPORTED_CURRENCIES).required(),
     description: yup.string().max(500, 'Description must contain at most 500 characters'),
     spentDate: yup
         .string()
@@ -39,17 +69,29 @@ const validationSchema = yup.object({
         }),
 });
 
+function offsetLocalDate(days: number): string {
+    const date = new Date();
+    date.setDate(date.getDate() + days);
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+}
+
 function emptyTransactionForm(): AmountFormValues {
     return {
         userAmount: '',
         amountType: '',
         bankId: '',
+        currency: DEFAULT_CURRENCY,
         description: '',
         spentDate: todayLocalDate(),
     };
 }
 
 export default function UserMainPage(props: DashboardSessionProps) {
+    const [searchParams, setSearchParams] = useSearchParams();
+    const requestedEdit = searchParams.get('edit');
     const [editId, setEditId] = useState<string | null>(null);
     const [refresh, setRefresh] = useState(0);
     const [banks, setBanks] = useState<Bank[]>([]);
@@ -68,8 +110,15 @@ export default function UserMainPage(props: DashboardSessionProps) {
         validateOnBlur: false,
         onSubmit: async (values, { resetForm, setStatus }) => {
             setStatus(undefined);
+            const selectedBank = banks.find(bank => bank._id === values.bankId);
+            const effectiveCurrency = selectedBank ? normalizeCurrency(selectedBank.currency) : normalizeCurrency(values.currency);
+            const parsedAmount = Number(values.userAmount);
             const body = {
-                amount: Number(values.userAmount),
+                amount: parsedAmount,
+                ...(effectiveCurrency !== DEFAULT_CURRENCY && {
+                    currency: effectiveCurrency,
+                    amountMinor: toMinorUnitString(parsedAmount, effectiveCurrency),
+                }),
                 amountType: values.amountType,
                 bankId: values.bankId || null,
                 description: values.description.trim(),
@@ -139,7 +188,8 @@ export default function UserMainPage(props: DashboardSessionProps) {
         setRefresh(value => value + 1);
     }
 
-    function editEntry(entry: AmountEntry) {
+    const { resetForm } = form;
+    const editEntry = useCallback((entry: AmountEntry) => {
         setEditId(entry._id);
         const matchedBankId = entry.bankId
             ?? banks.find(bank => bank.name.toLowerCase() === entry.bankName?.trim().toLowerCase())?._id
@@ -153,18 +203,45 @@ export default function UserMainPage(props: DashboardSessionProps) {
             ));
         }
 
-        form.resetForm({
+        const matchedBank = matchedBankId ? banks.find(bank => bank._id === matchedBankId) : undefined;
+        const entryCurrency = matchedBank
+            ? normalizeCurrency(matchedBank.currency)
+            : normalizeCurrency(entry.currency);
+
+        resetForm({
             values: {
                 userAmount: String(entry.amount),
                 amountType: entry.amountType,
                 bankId: matchedBankId,
+                currency: entryCurrency,
                 description: entry.description ?? '',
                 spentDate: entry.date,
             },
         });
         amountInput.current?.focus();
         entryForm.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-    }
+    }, [banks, resetForm]);
+
+    useEffect(() => {
+        if (banksLoading || !requestedEdit || !/^[a-f0-9]{24}$/i.test(requestedEdit)) return;
+        const controller = new AbortController();
+        void apiRequest<AmountEntry>(`transactions/${requestedEdit}`, { signal: controller.signal })
+            .then(entry => {
+                if (!controller.signal.aborted) editEntry(entry);
+            })
+            .catch(error => {
+                if (!controller.signal.aborted) toast.error(errorMessage(error));
+            })
+            .finally(() => {
+                if (controller.signal.aborted) return;
+                setSearchParams(current => {
+                    const next = new URLSearchParams(current);
+                    next.delete('edit');
+                    return next;
+                }, { replace: true });
+            });
+        return () => controller.abort();
+    }, [banksLoading, requestedEdit, editEntry, setSearchParams]);
 
     function cancelEdit() {
         setEditId(null);
@@ -181,6 +258,14 @@ export default function UserMainPage(props: DashboardSessionProps) {
     const bankError = fieldError('bankId');
     const descriptionError = fieldError('description');
 
+    const activeCurrency = form.values.bankId
+        ? normalizeCurrency(banks.find(bank => bank._id === form.values.bankId)?.currency)
+        : normalizeCurrency(form.values.currency);
+    const todayDate = todayLocalDate();
+    const yesterdayDate = offsetLocalDate(-1);
+    const numericAmount = Number(form.values.userAmount);
+    const showAmountPreview = !amountError && form.values.userAmount.trim() !== '' && Number.isFinite(numericAmount) && numericAmount > 0;
+
     return (
         <DashboardShell {...props}>
             <DataPrint
@@ -193,13 +278,15 @@ export default function UserMainPage(props: DashboardSessionProps) {
                 onDelete={id => {
                     if (id === editId) cancelEdit();
                 }}
+                onManageBanks={() => setBankEditorOpen(true)}
                 disabled={form.isSubmitting}
             >
-                <section className="dashboard-panel dashboard-entry" aria-labelledby="entry-heading">
-                    <div className="dashboard-panel-heading">
+                <section className="dashboard-panel dashboard-entry" data-editing={editId ? 'true' : undefined} aria-labelledby="entry-heading">
+                    <div className="dashboard-panel-heading dashboard-entry-heading">
                         <h2 id="entry-heading" ref={entryHeading} tabIndex={-1}>
                             {editId ? 'Edit transaction' : 'New transaction'}
                         </h2>
+                        {editId && <span className="dashboard-editing-badge">Editing</span>}
                     </div>
 
                     {bankEditorOpen && (
@@ -274,11 +361,58 @@ export default function UserMainPage(props: DashboardSessionProps) {
                                 aria-describedby={amountError ? 'amount-error' : undefined}
                                 {...form.getFieldProps('userAmount')}
                             />
-                            {amountError && <p id="amount-error" role="alert" className="dashboard-field-error">{amountError}</p>}
+                            {amountError ? (
+                                <p id="amount-error" role="alert" className="dashboard-field-error">{amountError}</p>
+                            ) : showAmountPreview && (
+                                <p className="dashboard-field-hint">= {formatMoney(numericAmount, activeCurrency)}</p>
+                            )}
                         </div>
 
                         <div className="dashboard-field">
-                            <label htmlFor="spentDate">Date</label>
+                            <label htmlFor="transactionCurrency">Currency</label>
+                            <select
+                                id="transactionCurrency"
+                                name="currency"
+                                className="dashboard-input"
+                                disabled={form.isSubmitting || Boolean(form.values.bankId)}
+                                value={
+                                    form.values.bankId
+                                        ? normalizeCurrency(banks.find(bank => bank._id === form.values.bankId)?.currency)
+                                        : form.values.currency
+                                }
+                                onChange={form.handleChange}
+                            >
+                                {SUPPORTED_CURRENCIES.map(code => <option key={code} value={code}>{code}</option>)}
+                            </select>
+                            {form.values.bankId && (
+                                <p className="dashboard-field-hint">From selected bank</p>
+                            )}
+                        </div>
+
+                        <div className="dashboard-field dashboard-field--wide">
+                            <div className="dashboard-field-heading">
+                                <label htmlFor="spentDate">Date</label>
+                                <div className="dashboard-quick-dates" role="group" aria-label="Quick date">
+                                    <button
+                                        type="button"
+                                        className="dashboard-micro-chip"
+                                        aria-pressed={form.values.spentDate === todayDate}
+                                        disabled={form.isSubmitting}
+                                        onClick={() => void form.setFieldValue('spentDate', todayDate)}
+                                    >
+                                        Today
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="dashboard-micro-chip"
+                                        aria-pressed={form.values.spentDate === yesterdayDate}
+                                        disabled={form.isSubmitting}
+                                        onClick={() => void form.setFieldValue('spentDate', yesterdayDate)}
+                                    >
+                                        Yesterday
+                                    </button>
+                                </div>
+                            </div>
                             <DatePickerField
                                 id="spentDate"
                                 name="spentDate"
@@ -300,29 +434,31 @@ export default function UserMainPage(props: DashboardSessionProps) {
                         </div>
 
                         <div className="dashboard-field dashboard-field--wide">
-                            <div className="dashboard-field-heading">
-                                <label htmlFor="bankId">Bank / account <span>(optional)</span></label>
-                                <button
-                                    type="button"
-                                    className="dashboard-text-action"
-                                    aria-expanded={bankEditorOpen}
-                                    aria-controls={bankEditorOpen ? 'bank-editor' : undefined}
-                                    disabled={form.isSubmitting || banksLoading}
-                                    onClick={() => setBankEditorOpen(open => !open)}
-                                >
-                                    <LuPlus aria-hidden="true" /> Add bank
-                                </button>
-                            </div>
+                            <label htmlFor="bankId">Bank / account <span>(optional)</span></label>
                             <select
                                 id="bankId"
                                 className="dashboard-input"
                                 disabled={form.isSubmitting || banksLoading}
                                 aria-invalid={!!bankError}
                                 aria-describedby={bankError ? 'bank-error' : undefined}
-                                {...form.getFieldProps('bankId')}
+                                name="bankId"
+                                value={form.values.bankId}
+                                onBlur={form.handleBlur}
+                                onChange={event => {
+                                    const nextBankId = event.target.value;
+                                    const pickedBank = banks.find(bank => bank._id === nextBankId);
+                                    void form.setFieldValue('bankId', nextBankId);
+                                    if (pickedBank) {
+                                        void form.setFieldValue('currency', normalizeCurrency(pickedBank.currency));
+                                    }
+                                }}
                             >
                                 <option value="">{banksLoading ? 'Loading banks...' : 'No bank selected'}</option>
-                                {banks.map(bank => <option key={bank._id} value={bank._id}>{bank.name}</option>)}
+                                {banks.map(bank => (
+                                    <option key={bank._id} value={bank._id}>
+                                        {bank.currency && bank.currency !== DEFAULT_CURRENCY ? `${bank.name} (${bank.currency})` : bank.name}
+                                    </option>
+                                ))}
                             </select>
                             {bankError && <p id="bank-error" role="alert" className="dashboard-field-error">{bankError}</p>}
                             {banksError && (
@@ -336,7 +472,10 @@ export default function UserMainPage(props: DashboardSessionProps) {
                         </div>
 
                         <div className="dashboard-field dashboard-field--wide">
-                            <label htmlFor="description">Description <span>(optional)</span></label>
+                            <div className="dashboard-field-heading">
+                                <label htmlFor="description">Description <span>(optional)</span></label>
+                                <span className="dashboard-shortcut-hint">Ctrl+Enter to save</span>
+                            </div>
                             <textarea
                                 id="description"
                                 rows={2}
@@ -346,6 +485,12 @@ export default function UserMainPage(props: DashboardSessionProps) {
                                 className="dashboard-input"
                                 aria-invalid={!!descriptionError}
                                 aria-describedby={descriptionError ? 'description-error' : undefined}
+                                onKeyDown={event => {
+                                    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !form.isSubmitting) {
+                                        event.preventDefault();
+                                        void form.submitForm();
+                                    }
+                                }}
                                 {...form.getFieldProps('description')}
                             />
                             {descriptionError && <p id="description-error" role="alert" className="dashboard-field-error">{descriptionError}</p>}

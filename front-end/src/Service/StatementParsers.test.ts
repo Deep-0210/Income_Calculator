@@ -4,6 +4,9 @@ import { beforeAll, describe, expect, test } from 'vitest';
 import { PositionedText } from '../Components/Types/StatementImport';
 import { prepareStatement } from './StatementParsers';
 import { parseGenericStatement } from './StatementParsers/GenericStatement';
+import { markedHeaderOptions, markedTableDraft } from './StatementParsers/GenericStatementLayout';
+import { statementMetadata } from './StatementParsers/StatementText';
+import { originalPagePosition } from './StatementPageGeometry';
 
 let pdf: typeof import('pdfjs-dist');
 const fixture = (name: string) => new URL(`../../test/fixtures/${name}`, import.meta.url);
@@ -13,7 +16,7 @@ beforeAll(async () => {
     pdf = await import(/* @vite-ignore */ legacyBuild);
 });
 
-async function prepareFixture(name: string, password?: string) {
+async function fixturePages(name: string, password?: string) {
     const data = new Uint8Array(await readFile(fixture(name)));
     const task = pdf.getDocument({ data, password, useWasm: false, useSystemFonts: false, verbosity: pdf.VerbosityLevel.ERRORS });
     try {
@@ -22,14 +25,24 @@ async function prepareFixture(name: string, password?: string) {
         for (let number = 1; number <= doc.numPages; number++) {
             const page = await doc.getPage(number);
             const content = await page.getTextContent();
-            pages.push(content.items.flatMap(item => 'str' in item ? [{
-                page: number, text: item.str, x: item.transform[4], y: item.transform[5], width: item.width, height: item.height,
-            }] : []));
+            pages.push(content.items.flatMap(item => {
+                if (!('str' in item)) return [];
+                const x = item.transform[4];
+                const y = item.transform[5];
+                return [{
+                    page: number, text: item.str, x, y, width: item.width, height: item.height,
+                    position: originalPagePosition(page, x + item.width / 2, y + item.height / 3),
+                }];
+            }));
         }
-        return prepareStatement(pages);
+        return pages;
     } finally {
         await task.destroy();
     }
+}
+
+async function prepareFixture(name: string, password?: string) {
+    return prepareStatement(await fixturePages(name, password));
 }
 
 async function extract(name: string, password?: string) {
@@ -66,10 +79,17 @@ describe('text-based statement parser', () => {
         expect(result.issues.map(issue => issue.message).join(' ')).toContain('450.50');
     });
 
-    test('keeps missing currency explicit and blocks foreign currency or scanned pages', async () => {
+    test('leaves a visibly printed row with an unsupported date for manual recovery', async () => {
+        const result = await extract('statement-manual-recovery.pdf');
+        expect(result.rows).toHaveLength(5);
+        expect(result.rows.some(row => row.description === 'Consulting fee')).toBe(false);
+        expect(result.issues).toEqual(expect.arrayContaining([expect.objectContaining({ page: 2, message: expect.stringMatching(/unreadable transaction date/) })]));
+    });
+
+    test('keeps missing currency explicit and rejects foreign currency or empty extraction', async () => {
         expect((await extract('statement-currency-unknown.pdf')).detectedCurrency).toBeNull();
         await expect(extract('statement-currency-usd.pdf')).rejects.toThrow('Only INR');
-        expect(() => prepareStatement([[]])).toThrow('scanned statement');
+        expect(() => prepareStatement([[]])).toThrow('No readable transaction text');
     });
 
     test('extracts and reconciles the 100-row statement', async () => {
@@ -106,5 +126,38 @@ describe('text-based statement parser', () => {
             ['2026-02-03', 'Credit', 800], ['2026-02-04', 'Debit', 40],
         ]);
         expect(result.reconciled).toBe(true);
+    });
+
+    test('maps a marked region and header while excluding the adjacent table', async () => {
+        const [first, second] = await fixturePages('statement-marked-table.pdf');
+        const bounds = { left: 460, top: 2000, right: 7250, bottom: 3050 };
+        const details = statementMetadata(['Currency: INR']);
+        const header = markedHeaderOptions(first, bounds, details.redact)[0];
+        expect(header.label).toBe('Booked Activity details Outgoing Incoming Ledger');
+        const area = { page: 1, bounds, header: header.position };
+        const earlier = first.find(item => item.text === '01/02/2026')!.position!;
+        const draft = markedTableDraft(first, area, 0, details, { evidence: { 'p1-r40': { position: earlier } } });
+        const mapping = { mode: 'separate', date: 0, description: 1, debit: 2, credit: 3, balance: 4, dateOrder: 'day-first' } as const;
+        const parsed = parseGenericStatement(draft, 0, mapping);
+        expect(parsed.rows.map(row => [row.description, row.amountType, row.amount])).toEqual([
+            ['Product receipt', 'Credit', 1200.5], ['Office expense', 'Debit', 75.5],
+        ]);
+        expect(parsed.rows[0].sourceRowId).toBe('p1-r40');
+        expect(parseGenericStatement(draft, 0, { ...mapping, description: undefined }).rows.map(row => row.sourceRowId))
+            .toEqual(parsed.rows.map(row => row.sourceRowId));
+        const continuation = markedTableDraft(second, { page: 2, bounds, header: null }, 0, details, undefined);
+        expect(parseGenericStatement(continuation, 0, mapping).rows.map(row => [row.description, row.amount])).toEqual([
+            ['Second receipt', 150], ['Delivery expense', 25],
+        ]);
+        const sideBounds = { ...bounds, left: 7400, right: 10_000 };
+        const sideHeader = markedHeaderOptions(first, sideBounds, details.redact)[0];
+        const side = parseGenericStatement(markedTableDraft(first, { page: 1, bounds: sideBounds, header: sideHeader.position }, 0, details, parsed), 0, {
+            mode: 'separate', date: 0, description: 1, debit: 2, dateOrder: 'day-first',
+        });
+        expect(side.rows.map(row => row.description)).toEqual(['Paper', 'Pencils']);
+        expect(new Set([...parsed.rows, ...side.rows].map(row => row.sourceRowId)).size).toBe(4);
+        const foreign = first.map(item => item.text === 'Outgoing' ? { ...item, text: 'Debit amount (USD)' } : item);
+        expect(() => parseGenericStatement(markedTableDraft(foreign, area, 0, details, undefined), 0, mapping))
+            .toThrow('Only INR');
     });
 });

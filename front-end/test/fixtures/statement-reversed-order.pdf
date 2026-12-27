@@ -1,0 +1,69 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [4 0 R 6 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 815 >>
+stream
+BT /F1 10 Tf 1 0 0 1 36 748 Tm (Synthetic Reverse-Order Statement) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 728 Tm (Currency: INR) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 680 Tm (Posting Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 125 680 Tm (Particulars) Tj ET
+BT /F1 10 Tf 1 0 0 1 310 680 Tm (Debit) Tj ET
+BT /F1 10 Tf 1 0 0 1 405 680 Tm (Credit) Tj ET
+BT /F1 10 Tf 1 0 0 1 495 680 Tm (Balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 656 Tm (24/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 125 656 Tm (Latest credit) Tj ET
+BT /F1 10 Tf 1 0 0 1 405 656 Tm (500.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 495 656 Tm (1,450.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 636 Tm (23/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 125 636 Tm (Mid debit) Tj ET
+BT /F1 10 Tf 1 0 0 1 310 636 Tm (150.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 495 636 Tm (950.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 30 Tm (Page 1 of 2) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>
+endobj
+7 0 obj
+<< /Length 632 >>
+stream
+BT /F1 10 Tf 1 0 0 1 36 748 Tm (Synthetic Reverse-Order Statement \(cont.\)) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 728 Tm (Currency: INR) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 680 Tm (Posting Date) Tj ET
+BT /F1 10 Tf 1 0 0 1 125 680 Tm (Particulars) Tj ET
+BT /F1 10 Tf 1 0 0 1 310 680 Tm (Debit) Tj ET
+BT /F1 10 Tf 1 0 0 1 405 680 Tm (Credit) Tj ET
+BT /F1 10 Tf 1 0 0 1 495 680 Tm (Balance) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 656 Tm (22/12/2026) Tj ET
+BT /F1 10 Tf 1 0 0 1 125 656 Tm (Earlier credit) Tj ET
+BT /F1 10 Tf 1 0 0 1 405 656 Tm (100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 495 656 Tm (1,100.00) Tj ET
+BT /F1 10 Tf 1 0 0 1 36 30 Tm (Page 2 of 2) Tj ET
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000344 00000 n 
+0000001209 00000 n 
+0000001335 00000 n 
+trailer
+<< /Size 8 /Root 1 0 R >>
+startxref
+2017
+%%EOF

@@ -1,44 +1,31 @@
-import { useEffect, useRef, useState } from 'react';
-import { LuCheck, LuCircleAlert, LuSearch } from 'react-icons/lu';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { LuPencil, LuRotateCcw, LuSearch, LuSparkles } from 'react-icons/lu';
+import { formatMoney, formatSignedMoney, fromMinorUnits, toMinorUnits } from '../Utils/currency';
 import { errorMessage } from '../Service/Service';
 import { maxRows, previewRows } from '../Service/StatementImport';
-import {
-    ConfirmImportDialog,
-    DuplicateReviewDialog,
-    formatInr,
-    RowEditorDialog,
-} from './StatementImport/ImportRowDialogs';
-import { ConfirmedRow, ImportEnvelope, ParsedStatement, PreviewRow, StatementRow } from './Types/StatementImport';
+import { suggestDescription, extractCounterpartyKey, adaptDescriptionDirection, type DescriptionSuggestion } from '../Service/StatementParsers/DescriptionSuggestion';
+import { reconcileReviewedRows } from '../Service/StatementReview';
+import { RowEditOptions, RowEditorDialog } from './StatementImport/ImportRowDialogs';
+import { ImportEnvelope, ParsedStatement, PreviewRow, StatementRow } from './Types/StatementImport';
 
-const STATUS_LABELS = {
+const defaultPageSize = 10;
+const filters = [
+    { value: 'all', label: 'All transactions' },
+    { value: 'Debit', label: 'Debits' },
+    { value: 'Credit', label: 'Credits' },
+] as const;
+type TransactionFilter = typeof filters[number]['value'];
+
+const statusLabels: Record<PreviewRow['status'], string> = {
     ready: 'Ready',
-    possible_duplicate: 'Possible duplicate',
     already_imported: 'Already imported',
+    possible_duplicate: 'Possible duplicate',
     invalid: 'Invalid',
-} as const;
+};
 
-export const inr = formatInr;
-
-function sumRows(rows: StatementRow[]) {
-    const [incomePaise, expensePaise] = rows.reduce(
-        ([credit, debit], row) => {
-            const paise = Math.round(row.amount * 100);
-            return row.amountType === 'Credit' ? [credit + paise, debit] : [credit, debit + paise];
-        },
-        [0, 0],
-    );
-    return {
-        income: incomePaise / 100,
-        expense: expensePaise / 100,
-        net: (incomePaise - expensePaise) / 100,
-    };
-}
-
-function previewError(error: unknown): string {
-    if (error instanceof Error && error.message.startsWith('This selection is too large')) {
-        return error.message;
-    }
-    return errorMessage(error);
+function sameValues(a: StatementRow, b: StatementRow) {
+    return a.amountDate === b.amountDate && a.amount === b.amount && a.amountType === b.amountType
+        && a.description === b.description && (a.reference ?? '') === (b.reference ?? '');
 }
 
 interface ReviewProps {
@@ -47,412 +34,586 @@ interface ReviewProps {
     bankName: string;
     refresh: number;
     locked: boolean;
-    onConfirm: (rows: ConfirmedRow[], excluded: number) => void;
+    redact?: (text: string) => string;
     onBack: () => void;
-    onCancel: () => void;
+    onConfirm: (rows: StatementRow[]) => void;
 }
 
-export default function StatementImportReview({
-    statement,
-    envelope,
-    bankName,
-    refresh,
-    locked,
-    onConfirm,
-    onBack,
-    onCancel,
-}: ReviewProps) {
-    const [rows, setRows] = useState(statement.rows);
-    const [preview, setPreview] = useState<Map<string, PreviewRow>>(new Map());
-    const reviewed = useRef(new Map<string, PreviewRow>());
-    const [selected, setSelected] = useState<Set<string>>(new Set());
-    const [acknowledged, setAcknowledged] = useState<Map<string, string>>(new Map());
-    const [previewing, setPreviewing] = useState(true);
+export default function StatementImportReview({ statement, envelope, bankName, refresh, locked, redact, onBack, onConfirm }: ReviewProps) {
+    const [preview, setPreview] = useState<{ refresh: number; input: StatementRow[]; rows: PreviewRow[] }>();
+    const [edits, setEdits] = useState<Map<string, StatementRow>>(new Map());
+    const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+    const [appliedSuggestions, setAppliedSuggestions] = useState<Set<string>>(new Set());
+    const [inlineEdit, setInlineEdit] = useState<{ sourceRowId: string; value: string; applyToSimilar: boolean } | null>(null);
+    const [editing, setEditing] = useState<StatementRow>();
+    const [acknowledged, setAcknowledged] = useState<StatementRow[]>();
     const [error, setError] = useState('');
     const [retry, setRetry] = useState(0);
-    const [filter, setFilter] = useState('all');
+    const [filter, setFilter] = useState<TransactionFilter>('all');
     const [search, setSearch] = useState('');
-    const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(25);
-    const [editingRow, setEditingRow] = useState<StatementRow | null>(null);
-    const [duplicateRow, setDuplicateRow] = useState<PreviewRow | null>(null);
-    const [confirmOpen, setConfirmOpen] = useState(false);
-    const [reviewedDiscrepancy, setReviewedDiscrepancy] = useState(false);
-    const [confirmedCurrency, setConfirmedCurrency] = useState(statement.detectedCurrency === 'INR');
-
+    const [page, setPage] = useState(0);
+    const [pageSize, setPageSize] = useState<number | 'all'>(defaultPageSize);
     const heading = useRef<HTMLHeadingElement>(null);
-    const lastVerifiedRows = useRef<StatementRow[]>([]);
-    const lastRefresh = useRef(-1);
+    const { currency } = envelope;
+    const rows = useMemo(() => edits.size ? statement.rows.map(row => edits.get(row.sourceRowId) ?? row) : statement.rows, [statement.rows, edits]);
 
-    useEffect(() => {
-        heading.current?.focus();
-    }, []);
+    useEffect(() => { heading.current?.focus(); }, []);
 
     useEffect(() => {
         const controller = new AbortController();
-        setPreviewing(true);
+        setPreview(undefined);
         setError('');
-
-        // On row edit, only re-preview the modified row(s); on forced refresh, re-preview all rows.
-        const rowsToVerify = lastRefresh.current === refresh
-            ? rows.filter(row => !lastVerifiedRows.current.includes(row))
-            : rows;
-
+        if (rows.length > maxRows) return;
+        const delayMs = edits.size > 0 || retry > 0 ? 150 : 0;
         const timer = window.setTimeout(() => {
-            previewRows(envelope, rowsToVerify, controller.signal)
+            previewRows(envelope, rows, controller.signal)
                 .then(results => {
-                    if (controller.signal.aborted) return;
-
-                    const previous = reviewed.current;
-                    const nextPreview = new Map(previous);
-                    for (const result of results) {
-                        nextPreview.set(result.sourceRowId, result);
-                    }
-
-                    setSelected(current => {
-                        const selection = new Set(current);
-                        for (const result of results) {
-                            const before = previous.get(result.sourceRowId);
-                            if (result.status === 'ready') {
-                                if (before?.status !== 'ready' && selection.size < maxRows) {
-                                    selection.add(result.sourceRowId);
-                                }
-                            } else if (result.status !== 'possible_duplicate' || before?.matchHash !== result.matchHash) {
-                                selection.delete(result.sourceRowId);
-                            }
-                        }
-                        return selection;
-                    });
-
-                    setAcknowledged(current => {
-                        const nextAcks = new Map(current);
-                        for (const result of results) {
-                            if (nextAcks.get(result.sourceRowId) !== result.matchHash) {
-                                nextAcks.delete(result.sourceRowId);
-                            }
-                        }
-                        return nextAcks;
-                    });
-
-                    reviewed.current = nextPreview;
-                    lastVerifiedRows.current = rows;
-                    lastRefresh.current = refresh;
-                    setPreview(nextPreview);
+                    if (!controller.signal.aborted) setPreview({ refresh, input: rows, rows: results });
                 })
                 .catch(cause => {
-                    if (!controller.signal.aborted) setError(previewError(cause));
-                })
-                .finally(() => {
-                    if (!controller.signal.aborted) setPreviewing(false);
+                    if (!controller.signal.aborted) {
+                        const message = cause instanceof Error && cause.message.startsWith('This selection is too large')
+                            ? 'This PDF has too much transaction data for one import.'
+                            : errorMessage(cause);
+                        setError(message);
+                    }
                 });
-        }, lastVerifiedRows.current.length ? 275 : 0);
-
+        }, delayMs);
         return () => {
-            controller.abort();
             window.clearTimeout(timer);
+            controller.abort();
         };
-    }, [envelope, rows, refresh, retry]);
+    }, [envelope, rows, refresh, retry, edits.size]);
 
-    const searchTerm = search.trim().toLowerCase();
-    const filtered = rows.filter(row => (
-        (filter === 'all' || preview.get(row.sourceRowId)?.status === filter)
-        && (!searchTerm || `${row.description} ${row.reference ?? ''}`.toLowerCase().includes(searchTerm))
-    ));
+    const checked = preview?.refresh === refresh && preview.input === rows ? preview.rows : undefined;
+    const byId = useMemo(() => new Map(checked?.map(row => [row.sourceRowId, row.status])), [checked]);
+    const originalById = useMemo(() => new Map(statement.rows.map(row => [row.sourceRowId, row])), [statement.rows]);
+    const counterpartyKeys = useMemo(() => {
+        const map = new Map<string, string>();
+        for (const original of statement.rows) {
+            const key = extractCounterpartyKey(original);
+            if (key) map.set(original.sourceRowId, key);
+        }
+        return map;
+    }, [statement.rows]);
+    const suggestions = useMemo(() => {
+        const map = new Map<string, DescriptionSuggestion>();
+        for (const original of statement.rows) {
+            if (byId.get(original.sourceRowId) === 'already_imported') continue;
+            const suggestion = suggestDescription(original, redact);
+            if (suggestion) map.set(original.sourceRowId, suggestion);
+        }
+        return map;
+    }, [statement.rows, byId, redact]);
 
-    const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
-    const shownPage = Math.min(page, totalPages);
-    const visible = filtered.slice((shownPage - 1) * pageSize, shownPage * pageSize);
-
-    const selectedRows = rows.filter(row => selected.has(row.sourceRowId));
-    const totals = sumRows(selectedRows);
-    const possibleDuplicates = Array.from(preview.values()).filter(row => row.status === 'possible_duplicate').length;
-    const unreadable = statement.issues.filter(issue => issue.sourceRowId && !rows.some(row => row.sourceRowId === issue.sourceRowId));
-    const excluded = rows.length - selectedRows.length + unreadable.length;
-
-    const needsAcknowledgment = !statement.reconciled;
-    const bankDigits = /(?:ending\s+(?:in\s+)?|\baccount\s+|[x*]{2,}\s*)(\d{4})\b/i.exec(bankName)?.[1];
-    const bankMismatch = Boolean(statement.maskedAccountHint && bankDigits && statement.maskedAccountHint !== bankDigits);
-
-    const canConfirm = !locked
-        && !previewing
-        && !error
-        && selectedRows.length > 0
-        && selectedRows.length <= maxRows
-        && confirmedCurrency
-        && (!(needsAcknowledgment || bankMismatch) || reviewedDiscrepancy)
-        && selectedRows.every(row => {
-            const result = preview.get(row.sourceRowId);
-            return result?.status === 'ready'
-                || (result?.status === 'possible_duplicate' && acknowledged.get(row.sourceRowId) === result.matchHash);
+    function similarEditableRows(sourceRowId: string) {
+        const key = counterpartyKeys.get(sourceRowId);
+        if (!key) return [];
+        return rows.filter(item => {
+            if (item.sourceRowId === sourceRowId) return false;
+            const status = byId.get(item.sourceRowId);
+            return Boolean(status) && status !== 'already_imported' && counterpartyKeys.get(item.sourceRowId) === key;
         });
+    }
 
-    const statementTotals = [
-        ['Opening balance', statement.openingBalancePaise],
-        ['Deposits', statement.declaredCreditPaise],
-        ['Withdrawals', statement.declaredDebitPaise],
-        ['Closing balance', statement.closingBalancePaise],
-    ] as const;
+    const pendingSuggestions = useMemo(() => {
+        const items: { row: StatementRow; suggested: string }[] = [];
+        for (const row of rows) {
+            const status = byId.get(row.sourceRowId);
+            if (!status || status === 'already_imported') continue;
+            if (dismissed.has(row.sourceRowId) || appliedSuggestions.has(row.sourceRowId)) continue;
+            const original = originalById.get(row.sourceRowId);
+            if (!original || row.description !== original.description) continue;
+            const suggestion = suggestions.get(row.sourceRowId);
+            if (suggestion) items.push({ row, suggested: suggestion.suggested });
+        }
+        return items;
+    }, [rows, byId, dismissed, appliedSuggestions, originalById, suggestions]);
+    const ready = rows.filter(row => byId.get(row.sourceRowId) === 'ready');
+    const alreadyImported = rows.filter(row => byId.get(row.sourceRowId) === 'already_imported').length;
+    const complete = Boolean(checked) && ready.length + alreadyImported === rows.length;
+    const debitCount = rows.filter(row => row.amountType === 'Debit').length;
+    const filterCounts = { all: rows.length, Debit: debitCount, Credit: rows.length - debitCount };
+    const normalizedSearch = search.trim().toLowerCase();
+    const filtered = useMemo(() => rows.filter(row => {
+        if (filter !== 'all' && row.amountType !== filter) return false;
+        if (!normalizedSearch) return true;
+        return row.description.toLowerCase().includes(normalizedSearch)
+            || row.amountDate.includes(normalizedSearch);
+    }), [rows, filter, normalizedSearch]);
+    const previewSize = pageSize === 'all' ? Math.max(filtered.length, 1) : pageSize;
+    const maxPage = Math.max(0, Math.ceil(filtered.length / previewSize) - 1);
+    const currentPage = Math.min(page, maxPage);
+    const firstRow = currentPage * previewSize;
+    const [deposits, withdrawals] = ready.reduce(([credit, debit], row) => {
+        const minor = toMinorUnits(row.amount, currency);
+        return row.amountType === 'Credit' ? [credit + minor, debit] : [credit, debit + minor];
+    }, [0, 0]);
+    const amount = (minor: number) => formatMoney(fromMinorUnits(minor, currency), currency, false);
+    const net = deposits - withdrawals;
+    const checking = !checked && !error && rows.length <= maxRows;
+    const balanceIssue = useMemo(() => {
+        if (!rows.some((row, index) => row.amount !== statement.rows[index].amount || row.amountType !== statement.rows[index].amountType)) return;
+        // Balances are printed in the original statement order even if a transaction date is edited.
+        const movements = rows.map((row, index) => ({ ...row, amountDate: statement.rows[index].amountDate }));
+        return reconcileReviewedRows(statement, movements, []).issues.find(issue => issue.reconciliation && !issue.reconciliationUnavailable);
+    }, [rows, statement]);
+    const canImport = complete && ready.length > 0 && !locked && !editing && !inlineEdit && !error && (!balanceIssue || acknowledged === rows);
 
-    function toggleSelection(id: string, checked: boolean) {
-        setSelected(current => {
-            const next = new Set(current);
-            if (checked) next.add(id);
-            else next.delete(id);
+    function applyDescriptionUpdate(sourceRowId: string, updatedRow: StatementRow, applyToSimilar: boolean) {
+        const similar = applyToSimilar ? similarEditableRows(sourceRowId) : [];
+        setEdits(current => {
+            const next = new Map(current);
+            const primaryOriginal = originalById.get(sourceRowId);
+            if (primaryOriginal) {
+                if (sameValues(updatedRow, primaryOriginal)) next.delete(sourceRowId);
+                else next.set(sourceRowId, updatedRow);
+            }
+            for (const target of similar) {
+                const targetOriginal = originalById.get(target.sourceRowId);
+                if (!targetOriginal) continue;
+                const adapted = adaptDescriptionDirection(updatedRow.description, target.amountType);
+                const nextDescription = (redact ? redact(adapted) : adapted).trim().slice(0, 500);
+                const updatedTarget: StatementRow = { ...target, description: nextDescription };
+                if (sameValues(updatedTarget, targetOriginal)) next.delete(target.sourceRowId);
+                else next.set(target.sourceRowId, updatedTarget);
+            }
             return next;
         });
-    }
-
-    function selectReadyRows() {
-        const readyIds = rows
-            .filter(row => preview.get(row.sourceRowId)?.status === 'ready')
-            .slice(0, maxRows)
-            .map(row => row.sourceRowId);
-        setSelected(new Set(readyIds));
-    }
-
-    function confirmSelection() {
-        if (!canConfirm) return;
-        setConfirmOpen(false);
-        const confirmed = selectedRows.map(row => {
-            const hash = acknowledged.get(row.sourceRowId);
-            return hash ? { ...row, allowPossibleDuplicate: true, acknowledgedMatchHash: hash } : row;
+        setAppliedSuggestions(current => {
+            const next = new Set(current);
+            const primarySuggestion = suggestions.get(sourceRowId);
+            if (primarySuggestion && updatedRow.description === primarySuggestion.suggested) next.add(sourceRowId);
+            else next.delete(sourceRowId);
+            for (const target of similar) {
+                const targetSuggestion = suggestions.get(target.sourceRowId);
+                const adapted = adaptDescriptionDirection(updatedRow.description, target.amountType);
+                if (targetSuggestion && adapted === targetSuggestion.suggested) next.add(target.sourceRowId);
+                else next.delete(target.sourceRowId);
+            }
+            return next;
         });
-        onConfirm(confirmed, excluded);
+        setAcknowledged(undefined);
+    }
+
+    function nextEditableRowAfter(sourceRowId: string) {
+        const currentIndex = filtered.findIndex(item => item.sourceRowId === sourceRowId);
+        if (currentIndex < 0) return undefined;
+        for (let index = currentIndex + 1; index < filtered.length; index++) {
+            const candidate = filtered[index];
+            const status = byId.get(candidate.sourceRowId);
+            if (status && status !== 'already_imported') {
+                return { row: candidate, pageIndex: Math.floor(index / previewSize) };
+            }
+        }
+        return undefined;
+    }
+
+    function saveEdit(row: StatementRow, _runningPaise?: number, options?: RowEditOptions) {
+        const original = originalById.get(row.sourceRowId);
+        const status = byId.get(row.sourceRowId);
+        const nextEntry = options?.editNext ? nextEditableRowAfter(row.sourceRowId) : undefined;
+        setEditing(nextEntry?.row);
+        if (nextEntry && nextEntry.pageIndex !== currentPage) {
+            setPage(nextEntry.pageIndex);
+        }
+        if (!original || locked || !status || status === 'already_imported') return;
+        const applySimilar = Boolean(options?.applyToSimilar);
+        const currentValue = edits.get(row.sourceRowId) ?? original;
+        if (sameValues(row, currentValue) && !applySimilar) return;
+        applyDescriptionUpdate(row.sourceRowId, row, applySimilar);
+    }
+
+    function openInlineRename(row: StatementRow, initialValue: string) {
+        if (locked) return;
+        const status = byId.get(row.sourceRowId);
+        if (!status || status === 'already_imported') return;
+        setInlineEdit({ sourceRowId: row.sourceRowId, value: initialValue, applyToSimilar: false });
+    }
+
+    function saveInlineEdit() {
+        if (!inlineEdit || locked) return;
+        const target = rows.find(item => item.sourceRowId === inlineEdit.sourceRowId);
+        const status = byId.get(inlineEdit.sourceRowId);
+        if (!target || !status || status === 'already_imported') {
+            setInlineEdit(null);
+            return;
+        }
+        const cleaned = (redact ? redact(inlineEdit.value) : inlineEdit.value).trim().slice(0, 500);
+        const updated: StatementRow = { ...target, description: cleaned };
+        const sameAsCurrent = sameValues(updated, target);
+        if (!sameAsCurrent || inlineEdit.applyToSimilar) {
+            applyDescriptionUpdate(target.sourceRowId, updated, inlineEdit.applyToSimilar);
+        }
+        setInlineEdit(null);
+    }
+
+    function resetRow(sourceRowId: string) {
+        if (locked) return;
+        setEdits(current => {
+            if (!current.has(sourceRowId)) return current;
+            const next = new Map(current);
+            next.delete(sourceRowId);
+            return next;
+        });
+        setAppliedSuggestions(current => {
+            if (!current.has(sourceRowId)) return current;
+            const next = new Set(current);
+            next.delete(sourceRowId);
+            return next;
+        });
+        setInlineEdit(current => current?.sourceRowId === sourceRowId ? null : current);
+        setAcknowledged(undefined);
+    }
+
+    function acceptSuggestion(row: StatementRow, suggested: string) {
+        const status = byId.get(row.sourceRowId);
+        if (locked || !status || status === 'already_imported') return;
+        const original = originalById.get(row.sourceRowId);
+        if (!original) return;
+        const updated: StatementRow = { ...row, description: suggested };
+        setEdits(current => {
+            const next = new Map(current);
+            if (sameValues(updated, original)) next.delete(row.sourceRowId);
+            else next.set(row.sourceRowId, updated);
+            return next;
+        });
+        setAppliedSuggestions(current => new Set(current).add(row.sourceRowId));
+        setDismissed(current => {
+            if (!current.has(row.sourceRowId)) return current;
+            const next = new Set(current);
+            next.delete(row.sourceRowId);
+            return next;
+        });
+        setAcknowledged(undefined);
+    }
+
+    function dismissSuggestion(sourceRowId: string) {
+        if (locked) return;
+        setDismissed(current => new Set(current).add(sourceRowId));
+    }
+
+    function undoSuggestion(sourceRowId: string) {
+        if (locked) return;
+        const original = originalById.get(sourceRowId);
+        if (!original) return;
+        setEdits(current => {
+            const existing = current.get(sourceRowId);
+            if (!existing) return current;
+            const restored: StatementRow = { ...existing, description: original.description };
+            const next = new Map(current);
+            if (sameValues(restored, original)) next.delete(sourceRowId);
+            else next.set(sourceRowId, restored);
+            return next;
+        });
+        setAppliedSuggestions(current => {
+            if (!current.has(sourceRowId)) return current;
+            const next = new Set(current);
+            next.delete(sourceRowId);
+            return next;
+        });
+        setAcknowledged(undefined);
+    }
+
+    function applyAllSuggestions() {
+        if (locked || !pendingSuggestions.length) return;
+        setEdits(current => {
+            const next = new Map(current);
+            for (const { row, suggested } of pendingSuggestions) {
+                next.set(row.sourceRowId, { ...row, description: suggested });
+            }
+            return next;
+        });
+        setAppliedSuggestions(current => {
+            const next = new Set(current);
+            for (const { row } of pendingSuggestions) next.add(row.sourceRowId);
+            return next;
+        });
+        setAcknowledged(undefined);
     }
 
     return (
         <section className="dashboard-panel import-panel" aria-labelledby="import-review-heading">
             <div className="import-section-heading">
                 <div>
-                    <h2 id="import-review-heading" tabIndex={-1} ref={heading}>Review transactions</h2>
-                    <p>
-                        {bankName} · {rows.length} transactions found
-                        {statement.statementFrom && ` · ${statement.statementFrom} to ${statement.statementTo}`}
-                        {statement.maskedAccountHint && ` · Account ending ${statement.maskedAccountHint}`}
-                    </p>
-                </div>
-                {statement.reconciled && !bankMismatch ? (
-                    <span className="import-status" data-status="ready">
-                        <LuCheck aria-hidden="true" />
-                        {statement.parserId === 'hdfc-text' ? 'Statement totals reconciled' : 'Running balances reconciled'}
-                    </span>
-                ) : (
-                    <span className="import-status" data-status="possible_duplicate">
-                        <LuCircleAlert aria-hidden="true" /> Review required
-                    </span>
-                )}
-            </div>
-
-            {statement.detectedCurrency ? (
-                <p>Currency: INR</p>
-            ) : (
-                <label className="import-check">
-                    <input
-                        type="checkbox"
-                        checked={confirmedCurrency}
-                        disabled={locked}
-                        onChange={event => setConfirmedCurrency(event.target.checked)}
-                    />{' '}
-                    This statement uses INR
-                </label>
-            )}
-
-            {statementTotals.some(([, value]) => value !== undefined) && (
-                <details className="import-source-totals">
-                    <summary>Statement totals</summary>
-                    <dl className="import-totals">
-                        {statementTotals.map(([label, value]) => (
-                            value === undefined ? null : (
-                                <div key={label}><dt>{label}</dt><dd>{inr(value / 100)}</dd></div>
-                            )
-                        ))}
-                    </dl>
-                </details>
-            )}
-
-            {(needsAcknowledgment || bankMismatch) && (
-                <div className="import-warning">
-                    <details open={statement.issues.length > 0}>
-                        <summary>Rows and statement totals needing review</summary>
-                        {bankMismatch && <p>The selected bank label and the statement’s account ending differ.</p>}
-                        <ul>
-                            {statement.issues.map((issue, index) => (
-                                <li key={index}>
-                                    Page {issue.page}{issue.sourceRowId ? ` · ${issue.sourceRowId}` : ''}: {issue.message}
-                                    {issue.sourceExcerpt && <span className="import-excerpt">{issue.sourceExcerpt}</span>}
-                                </li>
-                            ))}
-                        </ul>
-                    </details>
-                    <label className="import-check">
-                        <input
-                            type="checkbox"
-                            checked={reviewedDiscrepancy}
-                            disabled={locked}
-                            onChange={event => setReviewedDiscrepancy(event.target.checked)}
-                        />{' '}
-                        I have reviewed the discrepancy
-                    </label>
-                </div>
-            )}
-
-            <div className="import-metrics" aria-label="Selected transactions summary">
-                <div><span>Selected</span><strong>{selectedRows.length} / {rows.length}</strong></div>
-                <div><span>Income</span><strong>{inr(totals.income)}</strong></div>
-                <div><span>Expenses</span><strong>{inr(totals.expense)}</strong></div>
-                <div><span>Net</span><strong>{inr(totals.net)}</strong></div>
-            </div>
-
-            <div className="import-review-controls">
-                <div className="dashboard-field">
-                    <label htmlFor="import-status-filter">Status</label>
-                    <select
-                        id="import-status-filter"
-                        className="dashboard-input"
-                        value={filter}
-                        onChange={event => {
-                            setFilter(event.target.value);
-                            setPage(1);
-                        }}
-                    >
-                        <option value="all">All</option>
-                        <option value="ready">Ready</option>
-                        <option value="possible_duplicate">Possible duplicates</option>
-                        <option value="already_imported">Already imported</option>
-                        <option value="invalid">Invalid</option>
-                    </select>
-                </div>
-                <div className="dashboard-field">
-                    <label htmlFor="import-search"><LuSearch aria-hidden="true" /> Search</label>
-                    <input
-                        id="import-search"
-                        type="search"
-                        className="dashboard-input"
-                        placeholder="Description or reference"
-                        value={search}
-                        onChange={event => {
-                            setSearch(event.target.value);
-                            setPage(1);
-                        }}
-                    />
-                </div>
-                <div className="import-actions">
-                    <button
-                        type="button"
-                        className="dashboard-secondary"
-                        disabled={locked || previewing || !!error}
-                        onClick={selectReadyRows}
-                    >
-                        Select ready rows
-                    </button>
-                    <button
-                        type="button"
-                        className="dashboard-secondary"
-                        disabled={locked || !selected.size}
-                        onClick={() => setSelected(new Set())}
-                    >
-                        Deselect all
-                    </button>
+                    <h2 id="import-review-heading" ref={heading} tabIndex={-1}>Review transactions</h2>
+                    <p>{bankName} ({currency}) · {statement.rows.length} transactions found</p>
                 </div>
             </div>
 
-            {previewing && <p role="status" className="import-progress">Checking transactions and duplicates…</p>}
-
+            {statement.rows.length > maxRows && <p className="import-warning" role="alert">This statement exceeds the 1,000-transaction limit. Download a statement for a shorter date range.</p>}
+            {checking && <p role="status">Checking for duplicates…</p>}
             {error && (
-                <div role="alert" className="import-warning">
+                <div className="import-warning" role="alert">
                     {error}{' '}
-                    <button type="button" className="dashboard-text-action" onClick={() => setRetry(value => value + 1)}>
-                        Retry preview
-                    </button>
+                    <button type="button" className="dashboard-text-action" disabled={locked} onClick={() => setRetry(value => value + 1)}>Retry check</button>
+                </div>
+            )}
+            {checked && !complete && (
+                <p className="import-warning" role="alert">
+                    {checked.some(row => row.status === 'possible_duplicate')
+                        ? 'Some transactions may already exist. This statement could not be imported safely.'
+                        : 'Some transactions could not be verified. Try a PDF downloaded directly from your bank.'}
+                </p>
+            )}
+            {complete && (
+                <div className="import-preview-summary">
+                    <dl className="import-preview-totals">
+                        <div data-flow="Debit"><dt>Debits to import</dt><dd>{amount(withdrawals)}</dd></div>
+                        <div data-flow="Credit"><dt>Credits to import</dt><dd>{amount(deposits)}</dd></div>
+                        <div><dt>Net to import</dt><dd>{formatSignedMoney(fromMinorUnits(net, currency), currency, false)}</dd></div>
+                    </dl>
+                    <p className="import-preview-counts">{ready.length} new · {alreadyImported} already imported</p>
                 </div>
             )}
 
-            {rows.length > maxRows && (
-                <p className="import-warning">
-                    This statement has {rows.length} transactions. Select up to {maxRows} per import. Open the same statement again to import additional rows.
-                </p>
-            )}
+            <div className="import-preview-controls">
+                <div className="import-preview-filters" role="group" aria-label="Filter transactions by type">
+                    {filters.map(({ value, label }) => (
+                        <button key={value} type="button" aria-pressed={filter === value} onClick={() => {
+                            setFilter(value);
+                            setPage(0);
+                        }}>
+                            {label} <span>({filterCounts[value]})</span>
+                        </button>
+                    ))}
+                </div>
+                <div className="import-preview-tools">
+                    <div className="import-preview-search">
+                        <LuSearch aria-hidden="true" />
+                        <input
+                            type="search"
+                            className="dashboard-input"
+                            aria-label="Search imported transactions"
+                            placeholder="Search descriptions…"
+                            value={search}
+                            onChange={event => {
+                                setSearch(event.target.value);
+                                setPage(0);
+                            }}
+                        />
+                    </div>
+                    {pendingSuggestions.length >= 2 && (
+                        <button type="button" className="dashboard-secondary import-suggestion-apply-all"
+                            disabled={locked || !checked}
+                            onClick={applyAllSuggestions}>
+                            <LuSparkles aria-hidden="true" />
+                            <span>Apply all suggestions ({pendingSuggestions.length})</span>
+                        </button>
+                    )}
+                    {rows.length > defaultPageSize && (
+                        <label className="import-preview-size">
+                            Rows per page
+                            <select className="dashboard-input" value={pageSize} onChange={event => {
+                                const size = event.target.value;
+                                setPageSize(size === 'all' ? 'all' : Number(size));
+                                setPage(0);
+                            }}>
+                                <option value={defaultPageSize}>{defaultPageSize}</option>
+                                <option value={25}>25</option>
+                                <option value={50}>50</option>
+                                <option value="all">Show all</option>
+                            </select>
+                        </label>
+                    )}
+                </div>
+            </div>
 
-            {selectedRows.length > maxRows && (
-                <p className="import-warning" role="alert">
-                    Deselect {selectedRows.length - maxRows} transactions to continue.
-                </p>
-            )}
-
-            {!visible.length ? (
-                <p>No rows match these filters.</p>
-            ) : (
-                <table className="import-table" aria-label="Statement transactions">
-                    <thead>
-                        <tr>
-                            <th scope="col">Select</th>
-                            <th scope="col">Date</th>
-                            <th scope="col">Description</th>
-                            <th scope="col">Type</th>
-                            <th scope="col">Amount</th>
-                            <th scope="col">Status</th>
-                            <th scope="col">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {visible.map(row => {
-                            const result = preview.get(row.sourceRowId);
-                            const status = result?.status;
-                            const label = row.description || row.sourceRowId;
-                            const isCredit = row.amountType === 'Credit';
-                            const canSelect = status === 'ready'
-                                || (status === 'possible_duplicate' && acknowledged.get(row.sourceRowId) === result?.matchHash);
-
+            <div className="import-preview-table-wrap" tabIndex={0} role="region" aria-label="Transaction list">
+                <table className="import-preview-table" role="table" aria-label="Parsed transactions">
+                    <thead role="rowgroup"><tr role="row">
+                        <th scope="col">Date</th>
+                        <th scope="col">Description</th>
+                        <th scope="col" className="import-preview-money" data-flow="Debit">Debit</th>
+                        <th scope="col" className="import-preview-money" data-flow="Credit">Credit</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" className="import-preview-actions">Actions</th>
+                    </tr></thead>
+                    <tbody role="rowgroup">
+                        {!filtered.length && (
+                            <tr role="row" className="import-preview-empty">
+                                <td role="cell" colSpan={6}>
+                                    {normalizedSearch ? (
+                                        <>
+                                            No transactions matching "{search.trim()}".{' '}
+                                            <button type="button" className="dashboard-text-action" onClick={() => setSearch('')}>Clear search</button>
+                                        </>
+                                    ) : (
+                                        <>No {filter === 'all' ? 'transactions' : `${filter.toLowerCase()} transactions`} on this statement.</>
+                                    )}
+                                </td>
+                            </tr>
+                        )}
+                        {filtered.slice(firstRow, firstRow + previewSize).map(row => {
+                            const status = byId.get(row.sourceRowId);
+                            const displayedAmount = formatMoney(row.amount, currency, false);
+                            const original = originalById.get(row.sourceRowId);
+                            const suggestion = suggestions.get(row.sourceRowId);
+                            const applied = appliedSuggestions.has(row.sourceRowId)
+                                && status !== 'already_imported'
+                                && suggestion !== undefined
+                                && row.description === suggestion.suggested;
+                            const isInlineEditing = inlineEdit?.sourceRowId === row.sourceRowId;
+                            const inlineSimilarCount = isInlineEditing ? similarEditableRows(row.sourceRowId).length : 0;
+                            const showSuggestion = Boolean(
+                                suggestion
+                                && !isInlineEditing
+                                && status !== 'already_imported'
+                                && !dismissed.has(row.sourceRowId)
+                                && !applied
+                                && original
+                                && row.description === original.description,
+                            );
                             return (
-                                <tr key={row.sourceRowId}>
-                                    <td className="import-row-select">
-                                        <input
-                                            type="checkbox"
-                                            aria-label={`Select ${label} (${row.sourceRowId})`}
-                                            checked={selected.has(row.sourceRowId)}
-                                            disabled={locked || previewing || !!error || !canSelect}
-                                            onChange={event => toggleSelection(row.sourceRowId, event.target.checked)}
-                                        />
-                                    </td>
-                                    <td className="import-row-date">{row.amountDate || 'Date unreadable'}</td>
-                                    <td className="import-row-description">
-                                        <strong>{row.description || 'No description'}</strong>
-                                        {row.reference && <small>{row.reference}</small>}
-                                    </td>
-                                    <td className="import-row-kind">{isCredit ? 'Income' : 'Expense'}</td>
-                                    <td
-                                        className="import-row-amount dashboard-transaction-amount"
-                                        data-type={isCredit ? 'income' : 'expense'}
-                                    >
-                                        {isCredit ? '+' : '−'}{inr(row.amount)}
-                                    </td>
-                                    <td className="import-row-status">
-                                        <span className="import-status" data-status={status}>
-                                            {status ? STATUS_LABELS[status] : 'Checking'}
-                                        </span>
-                                        {result?.issues.map(issue => <small key={issue.field}>{issue.message}</small>)}
-                                    </td>
-                                    <td className="import-row-actions">
-                                        {status !== 'already_imported' && (
-                                            <button
-                                                type="button"
-                                                aria-label={`Edit ${label} (${row.sourceRowId})`}
-                                                className="dashboard-text-action"
-                                                disabled={locked}
-                                                onClick={() => setEditingRow(row)}
-                                            >
-                                                Edit
-                                            </button>
+                                <tr key={row.sourceRowId} role="row">
+                                    <td role="cell" className="import-preview-date">{row.amountDate}</td>
+                                    <td role="cell" className="import-preview-description">
+                                        {isInlineEditing && inlineEdit ? (
+                                            <div className="import-inline-edit">
+                                                <input
+                                                    type="text"
+                                                    className="dashboard-input import-inline-input"
+                                                    aria-label={`Rename description on ${row.amountDate}`}
+                                                    maxLength={500}
+                                                    autoFocus
+                                                    value={inlineEdit.value}
+                                                    onChange={event => setInlineEdit(current => current ? { ...current, value: event.target.value } : null)}
+                                                    onKeyDown={event => {
+                                                        if (event.key === 'Enter') {
+                                                            event.preventDefault();
+                                                            saveInlineEdit();
+                                                        } else if (event.key === 'Escape') {
+                                                            event.preventDefault();
+                                                            setInlineEdit(null);
+                                                        }
+                                                    }}
+                                                />
+                                                <div className="import-inline-edit-bar">
+                                                    {inlineSimilarCount > 0 && (
+                                                        <label className="import-inline-similar">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={inlineEdit.applyToSimilar}
+                                                                onChange={event => setInlineEdit(current => current ? { ...current, applyToSimilar: event.target.checked } : null)}
+                                                            />
+                                                            Update {inlineSimilarCount} similar
+                                                        </label>
+                                                    )}
+                                                    <div className="import-inline-edit-actions">
+                                                        <button type="button" className="dashboard-text-action" disabled={locked}
+                                                            onClick={saveInlineEdit}>
+                                                            Save
+                                                        </button>
+                                                        <button type="button" className="dashboard-text-action import-suggestion-dismiss" disabled={locked}
+                                                            onClick={() => setInlineEdit(null)}>
+                                                            Cancel
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <>
+                                                <div className="import-description-line">
+                                                    <span
+                                                        className="import-description-text"
+                                                        onDoubleClick={() => {
+                                                            if (status && status !== 'already_imported') {
+                                                                openInlineRename(row, showSuggestion && suggestion ? suggestion.suggested : row.description);
+                                                            }
+                                                        }}
+                                                    >
+                                                        {row.description || '—'}
+                                                    </span>
+                                                    {status !== 'already_imported' && status && (
+                                                        <button
+                                                            type="button"
+                                                            className="dashboard-text-action import-rename-trigger"
+                                                            disabled={locked}
+                                                            aria-label={`Rename ${row.description || 'transaction'} on ${row.amountDate}`}
+                                                            onClick={() => openInlineRename(row, row.description)}
+                                                        >
+                                                            Rename
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                {(edits.has(row.sourceRowId) || applied) && (
+                                                    <span className="import-preview-meta">
+                                                        {edits.has(row.sourceRowId) && (
+                                                            <small className="import-preview-edited" title={original?.description}>Edited</small>
+                                                        )}
+                                                        {applied && (
+                                                            <button type="button" className="dashboard-text-action import-suggestion-undo" disabled={locked}
+                                                                aria-label={`Undo suggested description on ${row.amountDate}`}
+                                                                onClick={() => undoSuggestion(row.sourceRowId)}>
+                                                                Undo
+                                                            </button>
+                                                        )}
+                                                    </span>
+                                                )}
+                                                {showSuggestion && suggestion && (
+                                                    <div className="import-suggestion" role="group" aria-label={`Description suggestion on ${row.amountDate}`}>
+                                                        <span className="import-suggestion-label">
+                                                            Suggested: <q>{suggestion.suggested}</q>
+                                                        </span>
+                                                        <span className="import-suggestion-actions">
+                                                            <button type="button" className="dashboard-text-action" disabled={locked || !status}
+                                                                aria-label={`Use suggested description "${suggestion.suggested}" on ${row.amountDate}`}
+                                                                onClick={() => acceptSuggestion(row, suggestion.suggested)}>
+                                                                Use
+                                                            </button>
+                                                            <button type="button" className="dashboard-text-action import-suggestion-customize" disabled={locked || !status}
+                                                                aria-label={`Customize suggested description "${suggestion.suggested}" on ${row.amountDate}`}
+                                                                onClick={() => openInlineRename(row, suggestion.suggested)}>
+                                                                Customize
+                                                            </button>
+                                                            <button type="button" className="dashboard-text-action import-suggestion-dismiss" disabled={locked}
+                                                                aria-label={`Dismiss suggested description on ${row.amountDate}`}
+                                                                onClick={() => dismissSuggestion(row.sourceRowId)}>
+                                                                Dismiss
+                                                            </button>
+                                                        </span>
+                                                    </div>
+                                                )}
+                                            </>
                                         )}
-                                        {result?.status === 'possible_duplicate' && (
-                                            <button
-                                                type="button"
-                                                className="dashboard-text-action"
-                                                disabled={locked || previewing || !!error}
-                                                onClick={() => setDuplicateRow(result)}
-                                            >
-                                                Review duplicate
-                                            </button>
+                                    </td>
+                                    {(['Debit', 'Credit'] as const).map(type => (
+                                        <td key={type} role="cell" className="import-preview-money" data-flow={type} data-empty={row.amountType !== type}>
+                                            {row.amountType === type ? (
+                                                <><span className="import-preview-mobile-kind" aria-hidden="true">{type}</span> {displayedAmount}</>
+                                            ) : <span aria-hidden="true">—</span>}
+                                        </td>
+                                    ))}
+                                    <td role="cell" className="import-preview-status">
+                                        {status ? <span className="import-status" data-status={status}>{statusLabels[status]}</span> : '—'}
+                                    </td>
+                                    <td role="cell" className="import-preview-actions">
+                                        {status !== 'already_imported' && (
+                                            <div className="import-preview-action-group">
+                                                {edits.has(row.sourceRowId) && (
+                                                    <button
+                                                        type="button"
+                                                        className="import-action-button import-action-icon"
+                                                        disabled={locked || !status}
+                                                        title="Restore original extracted transaction"
+                                                        aria-label={`Reset changes on ${row.amountDate}`}
+                                                        onClick={() => resetRow(row.sourceRowId)}
+                                                    >
+                                                        <LuRotateCcw aria-hidden="true" />
+                                                    </button>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    className="import-action-button import-action-edit"
+                                                    disabled={locked || !status}
+                                                    title="Edit transaction or continue with Save & next"
+                                                    aria-label={`Edit ${row.description || 'transaction'} on ${row.amountDate}`}
+                                                    onClick={() => setEditing(row)}
+                                                >
+                                                    <LuPencil aria-hidden="true" />
+                                                    <span>Edit</span>
+                                                </button>
+                                            </div>
                                         )}
                                     </td>
                                 </tr>
@@ -460,103 +621,48 @@ export default function StatementImportReview({
                         })}
                     </tbody>
                 </table>
-            )}
-
-            {(filtered.length > 25 || pageSize !== 25) && (
-                <div className="import-pagination">
-                    <label htmlFor="import-page-size">Rows per page</label>
-                    <select
-                        id="import-page-size"
-                        className="dashboard-input"
-                        value={pageSize}
-                        onChange={event => {
-                            setPageSize(Number(event.target.value));
-                            setPage(1);
-                        }}
-                    >
-                        <option value={25}>25</option>
-                        <option value={50}>50</option>
-                        <option value={100}>100</option>
-                    </select>
-                    <button
-                        type="button"
-                        className="dashboard-secondary"
-                        onClick={() => setPage(shownPage - 1)}
-                        disabled={shownPage <= 1}
-                    >
-                        Previous
-                    </button>
-                    <span>{shownPage} / {totalPages}</span>
-                    <button
-                        type="button"
-                        className="dashboard-secondary"
-                        onClick={() => setPage(shownPage + 1)}
-                        disabled={shownPage >= totalPages}
-                    >
-                        Next
-                    </button>
-                </div>
-            )}
-
-            <div className="import-footer">
-                <p>{excluded} excluded · {possibleDuplicates} possible {possibleDuplicates === 1 ? 'duplicate' : 'duplicates'}</p>
-                <div className="import-actions">
-                    <button type="button" className="dashboard-secondary" disabled={locked} onClick={onBack}>
-                        Back to upload
-                    </button>
-                    <button type="button" className="dashboard-secondary" disabled={locked} onClick={onCancel}>
-                        Cancel
-                    </button>
-                    <button
-                        type="button"
-                        className="dashboard-primary"
-                        disabled={!canConfirm}
-                        onClick={() => setConfirmOpen(true)}
-                    >
-                        Import {selectedRows.length} {selectedRows.length === 1 ? 'transaction' : 'transactions'}
-                    </button>
-                </div>
             </div>
+            {maxPage > 0 && (
+                <div className="import-pagination" role="group" aria-label="Preview pages">
+                    <span className="import-pagination-range">
+                        Showing {firstRow + 1}–{Math.min(firstRow + previewSize, filtered.length)} of {filtered.length}
+                    </span>
+                    <div className="import-pagination-controls">
+                        <button type="button" className="dashboard-secondary" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+                        <span>Page {currentPage + 1} of {maxPage + 1}</span>
+                        <button type="button" className="dashboard-secondary" disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>Next</button>
+                    </div>
+                </div>
+            )}
 
-            {editingRow && (
+            {balanceIssue && (
+                <div className="import-warning">
+                    <p role="status">{balanceIssue.message}</p>
+                    <label className="import-check">
+                        <input type="checkbox" checked={acknowledged === rows} disabled={locked}
+                            onChange={event => setAcknowledged(event.target.checked ? rows : undefined)} />
+                        I checked the difference and want to import the edited transactions.
+                    </label>
+                </div>
+            )}
+            <div className="import-actions">
+                <button type="button" className="dashboard-secondary" disabled={locked} onClick={onBack}>Back to upload</button>
+                {complete && ready.length > 0 && (
+                    <button type="button" className="dashboard-primary" disabled={!canImport}
+                        onClick={() => { if (canImport) onConfirm(ready); }}>
+                        Import {ready.length} {ready.length === 1 ? 'transaction' : 'transactions'}
+                    </button>
+                )}
+            </div>
+            {editing && (
                 <RowEditorDialog
-                    row={editingRow}
-                    onCancel={() => setEditingRow(null)}
-                    onSave={updated => {
-                        setPreviewing(true);
-                        setRows(current => current.map(row => (row.sourceRowId === updated.sourceRowId ? updated : row)));
-                        setEditingRow(null);
-                    }}
-                />
-            )}
-
-            {duplicateRow && (
-                <DuplicateReviewDialog
-                    duplicate={duplicateRow}
-                    onCancel={() => setDuplicateRow(null)}
-                    onExclude={() => {
-                        toggleSelection(duplicateRow.sourceRowId, false);
-                        setDuplicateRow(null);
-                    }}
-                    onKeepBoth={() => {
-                        if (duplicateRow.matchHash) {
-                            setAcknowledged(current => new Map(current).set(duplicateRow.sourceRowId, duplicateRow.matchHash!));
-                        }
-                        toggleSelection(duplicateRow.sourceRowId, true);
-                        setDuplicateRow(null);
-                    }}
-                />
-            )}
-
-            {confirmOpen && (
-                <ConfirmImportDialog
-                    bankName={bankName}
-                    selectedCount={selectedRows.length}
-                    totals={totals}
-                    excluded={excluded}
-                    canConfirm={canConfirm}
-                    onCancel={() => setConfirmOpen(false)}
-                    onConfirm={confirmSelection}
+                    row={editing}
+                    currency={currency}
+                    suggestedDescription={suggestions.get(editing.sourceRowId)?.suggested}
+                    similarCount={similarEditableRows(editing.sourceRowId).length}
+                    hasNext={Boolean(nextEditableRowAfter(editing.sourceRowId))}
+                    onSave={saveEdit}
+                    onCancel={() => setEditing(undefined)}
                 />
             )}
         </section>

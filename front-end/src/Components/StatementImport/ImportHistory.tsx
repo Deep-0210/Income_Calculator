@@ -59,7 +59,7 @@ export default function ImportHistory({ onOpen }: ImportHistoryProps) {
             return (
               <li key={item.importId}>
                 <div>
-                  <strong>{item.bankName}</strong>
+                  <strong>{item.bankName}{item.currency ? ` (${item.currency})` : ''}</strong>
                   <span>{new Date(item.createdAt).toLocaleString()}</span>
                 </div>
                 <div>

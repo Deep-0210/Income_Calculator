@@ -190,7 +190,7 @@ export default function App() {
                 <Route path="/check-otp" element={<Navigate to="/verify-email" replace />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-            <ToastContainer position="bottom-left" autoClose={3000} theme={themePreference.theme} />
+            <ToastContainer className="app-toast-container" position="bottom-left" autoClose={3000} theme={themePreference.theme} />
         </>
     );
 

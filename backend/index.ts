@@ -4,16 +4,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { config } from './Config/config';
+import { databaseOptions, indexedModels } from './Config/database';
 import route from './Routes/Route';
-import { userRegisterModel } from './Models/UserRegister';
-import { userOtpModel } from './Models/UserRegisterOtp';
-import { userAmountModel } from './Models/Amount';
-import { sessionModel } from './Models/Session';
-import { rateLimitModel } from './Models/RateLimit';
-import { bankModel } from './Models/Bank';
-import { emailChangeModel } from './Models/EmailChange';
-import { statementImportModel } from './Models/StatementImport';
-import { statementImportLockModel } from './Models/StatementImportLock';
 
 const IMPORT_PATH = /^\/api\/v1\/transactions\/imports(?:\/|$)/i;
 const LARGE_IMPORT_POST_PATH = /^\/api\/v1\/transactions\/imports(?:\/preview)?\/?$/i;
@@ -25,22 +17,12 @@ async function connectDatabase(): Promise<void> {
   if (!databaseConnection) {
     databaseConnection = mongoose
       .connect(config.mongoUrl, {
-        dbName: 'incomeManagement',
-        serverSelectionTimeoutMS: 10_000,
+        ...databaseOptions,
+        autoIndex: config.syncIndexesOnStartup,
+        autoCreate: config.syncIndexesOnStartup,
       })
       .then(async () => {
-        // Ensure indexes exist before handling requests.
-        await Promise.all([
-          userRegisterModel.init(),
-          userOtpModel.init(),
-          userAmountModel.init(),
-          sessionModel.init(),
-          rateLimitModel.init(),
-          bankModel.init(),
-          emailChangeModel.init(),
-          statementImportModel.init(),
-          statementImportLockModel.init(),
-        ]);
+        if (config.syncIndexesOnStartup) await Promise.all(indexedModels.map(model => model.init()));
         console.log('Database connected.');
       })
       .catch(error => {
