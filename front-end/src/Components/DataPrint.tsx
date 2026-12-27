@@ -1,32 +1,35 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import {
-    LuArrowDownLeft,
-    LuArrowUpRight,
+    LuCalendar,
     LuChevronLeft,
     LuChevronRight,
     LuCircleAlert,
-    LuFileUp,
+    LuLandmark,
     LuLoaderCircle,
     LuPencil,
     LuReceiptText,
     LuTrash2,
+    LuX,
 } from 'react-icons/lu';
 import { DEFAULT_CURRENCY, formatMoney, formatSignedMoney, normalizeCurrency } from '../Utils/currency';
 import { apiRequest, errorMessage } from '../Service/Service';
+import { DateRangePickerPopover } from './DatePickerField';
 import {
     buildFilterUrlParams,
     DashboardFilters,
+    defaultDashboardFilters,
     DeleteConfirmation,
     FilterPanel,
     formatDisplayDate,
+    formatSummaryAmount,
+    getQuickPeriodRanges,
     initialDashboardFilters,
     initialPagination,
     MONTHS,
     NUMBER_FORMAT,
     PAGE_SIZES,
-    SummaryCard,
 } from './Dashboard/TransactionWidgets';
 import { AmountEntry, AmountResponse, Bank, MessageResponse } from './Types/Type';
 
@@ -38,6 +41,7 @@ interface DataPrintProps {
     editingId?: string | null;
     onEdit: (entry: AmountEntry) => void;
     onDelete: (id: string) => void;
+    onManageBanks?: () => void;
     disabled: boolean;
     children: ReactNode;
 }
@@ -74,6 +78,7 @@ export default function DataPrint({
     editingId,
     onEdit,
     onDelete,
+    onManageBanks,
     disabled,
     children,
 }: DataPrintProps) {
@@ -89,6 +94,7 @@ export default function DataPrint({
     const [failure, setFailure] = useState('');
     const [deleting, setDeleting] = useState<string | null>(null);
     const [pendingDelete, setPendingDelete] = useState<AmountEntry | null>(null);
+    const [customRangeOpen, setCustomRangeOpen] = useState(false);
 
     const selectedBank = banks.some(bank => bank._id === filters.bankId) ? filters.bankId : '';
     const waitingForBankList = Boolean(filters.bankId && banksLoading);
@@ -157,10 +163,22 @@ export default function DataPrint({
 
     const busy = disabled || deleting !== null || loading;
     const hasExtraFilters = Boolean(selectedBank || filters.currency || filters.amountType || filters.search);
+    const ranges = getQuickPeriodRanges();
+    const isToday = filters.mode === 'range' && filters.from === ranges.today.from && filters.to === ranges.today.to;
+    const isThisWeek = filters.mode === 'range' && filters.from === ranges.thisWeek.from && filters.to === ranges.thisWeek.to;
+    const isLastWeek = filters.mode === 'range' && filters.from === ranges.lastWeek.from && filters.to === ranges.lastWeek.to;
+    const isPastSixMonths = filters.mode === 'range' && filters.from === ranges.pastSixMonths.from && filters.to === ranges.pastSixMonths.to;
+    const isThisMonth = filters.mode === 'month' && filters.month === ranges.thisMonth.month && filters.year === ranges.thisMonth.year;
+    const isLastMonth = filters.mode === 'month' && filters.month === ranges.lastMonth.month && filters.year === ranges.lastMonth.year;
+    const isAllTime = filters.mode === 'all';
+    const isCustomRange = filters.mode === 'range' && !isToday && !isThisWeek && !isLastWeek && !isPastSixMonths;
+
     const periodLabel = filters.mode === 'month'
         ? `${MONTHS[filters.month - 1].label} ${filters.year}`
         : filters.mode === 'range'
-            ? `${formatDisplayDate(filters.from)} – ${formatDisplayDate(filters.to)}`
+            ? (filters.from === filters.to
+                ? formatDisplayDate(filters.from)
+                : `${formatDisplayDate(filters.from)} – ${formatDisplayDate(filters.to)}`)
             : 'All dates';
 
     const activeBankName = banks.find(bank => bank._id === filters.bankId)?.name;
@@ -172,12 +190,96 @@ export default function DataPrint({
         filters.search ? `Search: ${filters.search}` : '',
     ].filter(Boolean).join(' · ');
 
-    const periodTitle = filters.mode === 'month' ? 'Monthly' : filters.mode === 'range' ? 'Period' : 'Filtered';
-    const periodCaption = [
-        periodLabel,
-        singleFiltered ? singleFiltered.currency : '',
-        hasExtraFilters ? 'filtered' : '',
-    ].filter(Boolean).join(' · ');
+    const periodTitle = isToday
+        ? 'Today'
+        : isThisWeek
+            ? 'This week'
+            : isLastWeek
+                ? 'Last week'
+                : isPastSixMonths
+                    ? 'Past 6 months'
+                    : filters.mode === 'month'
+                        ? 'Monthly'
+                        : filters.mode === 'range'
+                            ? 'Period'
+                            : 'Filtered';
+
+    function applyFiltersImmediately(next: DashboardFilters) {
+        setCustomRangeOpen(false);
+        setFilters(next);
+        setPage(1);
+        syncUrl(next, 1, rowsPerPage);
+    }
+
+    const activeChips: Array<{ key: string; label: string; clear: () => void }> = [];
+    if (filters.mode === 'range') {
+        const rangeChipLabel = isToday
+            ? `Period: Today (${formatDisplayDate(filters.from)})`
+            : isThisWeek
+                ? `Period: This week`
+                : isLastWeek
+                    ? `Period: Last week`
+                    : isPastSixMonths
+                        ? `Period: Past 6 months`
+                        : `Range: ${formatDisplayDate(filters.from)} – ${formatDisplayDate(filters.to)}`;
+        activeChips.push({
+            key: 'period',
+            label: rangeChipLabel,
+            clear: () => applyFiltersImmediately({ ...filters, mode: 'month', ...ranges.thisMonth }),
+        });
+    } else if (filters.mode === 'all') {
+        activeChips.push({
+            key: 'period',
+            label: 'Period: All dates',
+            clear: () => applyFiltersImmediately({ ...filters, mode: 'month', ...ranges.thisMonth }),
+        });
+    } else if (!isThisMonth) {
+        activeChips.push({
+            key: 'period',
+            label: `${MONTHS[filters.month - 1].label} ${filters.year}`,
+            clear: () => applyFiltersImmediately({ ...filters, ...ranges.thisMonth }),
+        });
+    }
+    if (selectedBank) {
+        activeChips.push({
+            key: 'bank',
+            label: `Bank: ${activeBankName ?? selectedBank}`,
+            clear: () => applyFiltersImmediately({ ...filters, bankId: '' }),
+        });
+    }
+    if (filters.currency) {
+        activeChips.push({
+            key: 'currency',
+            label: `Currency: ${filters.currency}`,
+            clear: () => applyFiltersImmediately({ ...filters, currency: '' }),
+        });
+    }
+    if (filters.amountType) {
+        activeChips.push({
+            key: 'type',
+            label: filters.amountType === 'Credit' ? 'Type: Income' : 'Type: Expense',
+            clear: () => applyFiltersImmediately({ ...filters, amountType: '' }),
+        });
+    }
+    if (filters.search) {
+        activeChips.push({
+            key: 'search',
+            label: `Search: "${filters.search}"`,
+            clear: () => applyFiltersImmediately({ ...filters, search: '' }),
+        });
+    }
+
+    const totalCount = data?.totalCount ?? 0;
+    const rangeStart = totalCount === 0 ? 0 : (page - 1) * rowsPerPage + 1;
+    const rangeEnd = data ? Math.min(totalCount, (page - 1) * rowsPerPage + data.UserAllDAta.length) : 0;
+
+    const periodBalanceVal = data ? (singleFiltered ? singleFiltered.periodNet : balance) : undefined;
+    const periodIncomeVal = data ? (singleFiltered ? singleFiltered.periodCredit : credit) : undefined;
+    const periodExpenseVal = data ? (singleFiltered ? singleFiltered.periodDebit : debit) : undefined;
+
+    const overallNetVal = data ? (singleOverall ? singleOverall.net : overallBalance) : undefined;
+    const overallEarnedVal = data ? (singleOverall ? singleOverall.credit : overallCredit) : undefined;
+    const overallSpentVal = data ? (singleOverall ? singleOverall.debit : overallDebit) : undefined;
 
     return (
         <>
@@ -187,120 +289,227 @@ export default function DataPrint({
                         <h1 id="dashboard-title">Dashboard</h1>
                         <p className="dashboard-greeting">{profileName ? `Welcome, ${profileName}` : 'Welcome back'}</p>
                     </div>
+                    <div className="dashboard-overview-actions">
+                        <div className="app-daterange-anchor">
+                            <div className="dashboard-quick-periods" role="group" aria-label="Quick periods">
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip"
+                                    aria-pressed={isToday}
+                                    onClick={() => applyFiltersImmediately({ ...filters, mode: 'range', ...ranges.today })}
+                                >
+                                    Today
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip"
+                                    aria-pressed={isThisWeek}
+                                    onClick={() => applyFiltersImmediately({ ...filters, mode: 'range', ...ranges.thisWeek })}
+                                >
+                                    This week
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip"
+                                    aria-pressed={isLastWeek}
+                                    onClick={() => applyFiltersImmediately({ ...filters, mode: 'range', ...ranges.lastWeek })}
+                                >
+                                    Last week
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip"
+                                    aria-pressed={isThisMonth}
+                                    onClick={() => applyFiltersImmediately({ ...filters, mode: 'month', ...ranges.thisMonth })}
+                                >
+                                    This month
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip"
+                                    aria-pressed={isLastMonth}
+                                    onClick={() => applyFiltersImmediately({ ...filters, mode: 'month', ...ranges.lastMonth })}
+                                >
+                                    Last month
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip"
+                                    aria-pressed={isPastSixMonths}
+                                    onClick={() => applyFiltersImmediately({ ...filters, mode: 'range', ...ranges.pastSixMonths })}
+                                >
+                                    Past 6 months
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip"
+                                    aria-pressed={isAllTime}
+                                    onClick={() => applyFiltersImmediately({ ...filters, mode: 'all' })}
+                                >
+                                    All time
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-period-chip dashboard-period-chip--custom"
+                                    data-custom-range-trigger="true"
+                                    aria-expanded={customRangeOpen}
+                                    aria-pressed={isCustomRange || customRangeOpen}
+                                    onClick={() => setCustomRangeOpen(open => !open)}
+                                >
+                                    <LuCalendar aria-hidden="true" />
+                                    <span>Custom</span>
+                                </button>
+                            </div>
+
+                            {customRangeOpen && (
+                                <DateRangePickerPopover
+                                    from={filters.from}
+                                    to={filters.to}
+                                    onApply={(nextFrom, nextTo) => applyFiltersImmediately({
+                                        ...filters,
+                                        mode: 'range',
+                                        from: nextFrom,
+                                        to: nextTo,
+                                    })}
+                                    onClose={() => setCustomRangeOpen(false)}
+                                />
+                            )}
+                        </div>
+                        {onManageBanks && (
+                            <button
+                                type="button"
+                                className="dashboard-secondary dashboard-overview-bank-button"
+                                disabled={banksLoading}
+                                onClick={onManageBanks}
+                            >
+                                <LuLandmark aria-hidden="true" /> Manage banks
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                <div className="dashboard-dual-bento">
+                    <div className="dashboard-bento-card dashboard-bento-card--hero" role="group" aria-label="Financial summary" aria-busy={loading}>
+                        <div className="dashboard-bento-top">
+                            <span>Selected period · {periodLabel}</span>
+                            <span className="dashboard-bento-badge">
+                                {hasMultiFilteredCurrencies
+                                    ? 'Multi-currency'
+                                    : (singleFiltered?.currency ?? (hasExtraFilters ? 'Filtered' : DEFAULT_CURRENCY))}
+                            </span>
+                        </div>
+                        {hasMultiFilteredCurrencies ? (
+                            <div className="dashboard-bento-multi">
+                                {filteredCurrencySummaries.map(group => (
+                                    <div className="dashboard-bento-multi-row" key={group.currency}>
+                                        <span className="dashboard-bento-multi-title">{periodTitle} balance ({group.currency})</span>
+                                        <strong
+                                            data-positive={group.periodNet > 0 ? 'true' : undefined}
+                                            data-negative={group.periodNet < 0}
+                                        >
+                                            {formatSignedMoney(group.periodNet, group.currency)}
+                                        </strong>
+                                        <small>
+                                            In {formatMoney(group.periodCredit, group.currency)} · Out {formatMoney(group.periodDebit, group.currency)}
+                                        </small>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="dashboard-bento-body">
+                                <div className="dashboard-bento-primary">
+                                    <small>{periodTitle} balance</small>
+                                    <strong
+                                        data-positive={periodBalanceVal !== undefined && periodBalanceVal > 0 ? 'true' : undefined}
+                                        data-negative={periodBalanceVal !== undefined && periodBalanceVal < 0}
+                                    >
+                                        {formatSummaryAmount(periodBalanceVal, singleFiltered?.currency)}
+                                    </strong>
+                                </div>
+                                <div className="dashboard-bento-pair">
+                                    <div>
+                                        <small>{periodTitle} income</small>
+                                        <strong className="is-income">{formatSummaryAmount(periodIncomeVal, singleFiltered?.currency)}</strong>
+                                    </div>
+                                    <div>
+                                        <small>{periodTitle} expenses</small>
+                                        <strong className="is-expense">{formatSummaryAmount(periodExpenseVal, singleFiltered?.currency)}</strong>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    <div className="dashboard-bento-card dashboard-bento-card--lifetime" role="group" aria-label="Account lifetime totals" aria-busy={loading}>
+                        <div className="dashboard-bento-top">
+                            <span>All-time overview · All banks</span>
+                            <span className="dashboard-bento-badge">
+                                {hasMultiOverallCurrencies ? 'Multi-currency' : (singleOverall?.currency ?? 'Lifetime')}
+                            </span>
+                        </div>
+                        {hasMultiOverallCurrencies ? (
+                            <div className="dashboard-bento-multi" aria-label="Account balances by currency">
+                                {overallCurrencyTotals.map(group => (
+                                    <div className="dashboard-bento-multi-row" key={group.currency}>
+                                        <span className="dashboard-bento-multi-title">Total conclusion ({group.currency})</span>
+                                        <strong
+                                            data-positive={group.net > 0 ? 'true' : undefined}
+                                            data-negative={group.net < 0}
+                                        >
+                                            {formatSignedMoney(group.net, group.currency)}
+                                        </strong>
+                                        <small>
+                                            Earned {formatMoney(group.credit, group.currency)} · Spent {formatMoney(group.debit, group.currency)}
+                                        </small>
+                                    </div>
+                                ))}
+                            </div>
+                        ) : (
+                            <div className="dashboard-bento-body">
+                                <div className="dashboard-bento-primary">
+                                    <small>Total conclusion</small>
+                                    <strong
+                                        data-positive={overallNetVal !== undefined && overallNetVal > 0 ? 'true' : undefined}
+                                        data-negative={overallNetVal !== undefined && overallNetVal < 0}
+                                    >
+                                        {formatSummaryAmount(overallNetVal, singleOverall?.currency, true)}
+                                    </strong>
+                                </div>
+                                <div className="dashboard-bento-pair">
+                                    <div>
+                                        <small>Total earned</small>
+                                        <strong className="is-income">{formatSummaryAmount(overallEarnedVal, singleOverall?.currency)}</strong>
+                                    </div>
+                                    <div>
+                                        <small>Total spent</small>
+                                        <strong className="is-expense">{formatSummaryAmount(overallSpentVal, singleOverall?.currency)}</strong>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
                 </div>
 
                 <FilterPanel
                     banks={banks}
-                    initial={initial}
-                    onApply={next => {
-                        setFilters(next);
-                        setPage(1);
-                        syncUrl(next, 1, rowsPerPage);
-                    }}
+                    initial={filters}
+                    onApply={applyFiltersImmediately}
                 />
 
-                {hasMultiFilteredCurrencies ? (
-                    <div className="dashboard-currency-groups" role="group" aria-label="Financial summary" aria-busy={loading}>
-                        {filteredCurrencySummaries.map(group => (
-                            <div className="dashboard-currency-section" key={group.currency}>
-                                <h2 className="dashboard-currency-heading">{periodTitle} summary · {group.currency}</h2>
-                                <div className="dashboard-metrics">
-                                    <SummaryCard
-                                        kind="balance"
-                                        label={`${periodTitle} balance (${group.currency})`}
-                                        caption={`${periodLabel} · ${group.currency}`}
-                                        value={group.periodNet}
-                                    />
-                                    <SummaryCard
-                                        kind="income"
-                                        label={`${periodTitle} income (${group.currency})`}
-                                        caption={`${periodLabel} · ${group.currency}`}
-                                        value={group.periodCredit}
-                                    />
-                                    <SummaryCard
-                                        kind="expense"
-                                        label={`${periodTitle} expenses (${group.currency})`}
-                                        caption={`${periodLabel} · ${group.currency}`}
-                                        value={group.periodDebit}
-                                    />
-                                </div>
-                            </div>
+                {activeChips.length > 0 && (
+                    <div className="dashboard-active-chips" role="region" aria-label="Active filters">
+                        {activeChips.map(chip => (
+                            <button
+                                key={chip.key}
+                                type="button"
+                                className="dashboard-active-chip"
+                                onClick={chip.clear}
+                                aria-label={`Remove filter ${chip.label}`}
+                            >
+                                <span>{chip.label}</span>
+                                <LuX aria-hidden="true" />
+                            </button>
                         ))}
-                    </div>
-                ) : (
-                    <div className="dashboard-metrics" role="group" aria-label="Financial summary" aria-busy={loading}>
-                        <SummaryCard
-                            kind="balance"
-                            label={`${periodTitle} balance`}
-                            caption={periodCaption}
-                            currency={singleFiltered?.currency}
-                            value={data ? (singleFiltered ? singleFiltered.periodNet : balance) : undefined}
-                        />
-                        <SummaryCard
-                            kind="income"
-                            label={`${periodTitle} income`}
-                            caption={periodCaption}
-                            currency={singleFiltered?.currency}
-                            value={data ? (singleFiltered ? singleFiltered.periodCredit : credit) : undefined}
-                        />
-                        <SummaryCard
-                            kind="expense"
-                            label={`${periodTitle} expenses`}
-                            caption={periodCaption}
-                            currency={singleFiltered?.currency}
-                            value={data ? (singleFiltered ? singleFiltered.periodDebit : debit) : undefined}
-                        />
-                    </div>
-                )}
-
-                {hasMultiOverallCurrencies ? (
-                    <div className="dashboard-currency-groups" role="group" aria-label="Account lifetime totals" aria-busy={loading}>
-                        <div className="dashboard-currency-balances" aria-label="Account balances by currency">
-                            {overallCurrencyTotals.map(group => (
-                                <div className="dashboard-metric dashboard-metric--balance" key={group.currency}>
-                                    <div className="dashboard-metric-heading">
-                                        <span>Total conclusion ({group.currency})</span>
-                                    </div>
-                                    <strong
-                                        className="dashboard-metric-value"
-                                        data-positive={group.net > 0 ? 'true' : undefined}
-                                        data-negative={group.net < 0}
-                                    >
-                                        {formatSignedMoney(group.net, group.currency)}
-                                    </strong>
-                                    <div className="dashboard-metric-total">
-                                        <span>
-                                            Earned {formatMoney(group.credit, group.currency)} · Spent {formatMoney(group.debit, group.currency)}
-                                        </span>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                ) : (
-                    <div className="dashboard-account-totals" role="group" aria-label="Account lifetime totals" aria-busy={loading}>
-                        <SummaryCard
-                            kind="income"
-                            label="Total earned"
-                            caption={singleOverall && singleOverall.currency !== DEFAULT_CURRENCY ? `All banks · ${singleOverall.currency}` : 'All banks · all dates'}
-                            currency={singleOverall?.currency}
-                            value={data ? (singleOverall ? singleOverall.credit : overallCredit) : undefined}
-                        />
-                        <SummaryCard
-                            kind="expense"
-                            label="Total spent"
-                            caption={singleOverall && singleOverall.currency !== DEFAULT_CURRENCY ? `All banks · ${singleOverall.currency}` : 'All banks · all dates'}
-                            currency={singleOverall?.currency}
-                            value={data ? (singleOverall ? singleOverall.debit : overallDebit) : undefined}
-                        />
-                        <SummaryCard
-                            kind="balance"
-                            label="Total conclusion"
-                            caption={singleOverall && singleOverall.currency !== DEFAULT_CURRENCY ? `Earned − spent · ${singleOverall.currency}` : 'Earned − spent · all dates'}
-                            signed
-                            currency={singleOverall?.currency}
-                            value={data ? (singleOverall ? singleOverall.net : overallBalance) : undefined}
-                        />
                     </div>
                 )}
             </section>
@@ -313,14 +522,45 @@ export default function DataPrint({
                             <h2 id="transactions-heading">Transactions</h2>
                             <p>{activeDetails}</p>
                         </div>
-                        <Link className="dashboard-secondary" to="/dashboard/import">
-                            <LuFileUp aria-hidden="true" /> Import statement
-                        </Link>
+                        <div className="dashboard-transactions-toolbar">
+                            <div className="dashboard-type-tabs" role="group" aria-label="Quick type filter">
+                                <button
+                                    type="button"
+                                    className="dashboard-type-tab"
+                                    aria-pressed={!filters.amountType}
+                                    onClick={() => applyFiltersImmediately({ ...filters, amountType: '' })}
+                                >
+                                    All
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-type-tab"
+                                    data-kind="income"
+                                    aria-pressed={filters.amountType === 'Credit'}
+                                    aria-label="Income only"
+                                    onClick={() => applyFiltersImmediately({ ...filters, amountType: 'Credit' })}
+                                >
+                                    Income
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dashboard-type-tab"
+                                    data-kind="expense"
+                                    aria-pressed={filters.amountType === 'Debit'}
+                                    aria-label="Expenses only"
+                                    onClick={() => applyFiltersImmediately({ ...filters, amountType: 'Debit' })}
+                                >
+                                    Expenses
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     {data?.totalCount !== undefined && (
                         <p className="dashboard-transaction-count">
-                            {data.totalCount} {data.totalCount === 1 ? 'transaction' : 'transactions'}
+                            {data.totalCount > rowsPerPage
+                                ? `Showing ${rangeStart}–${rangeEnd} of ${data.totalCount} transactions`
+                                : `${data.totalCount} ${data.totalCount === 1 ? 'transaction' : 'transactions'}`}
                         </p>
                     )}
 
@@ -350,6 +590,35 @@ export default function DataPrint({
                                     : 'No transactions match these filters.'}
                             </p>
                             <p>Add a transaction or adjust your filters.</p>
+                            <div className="dashboard-empty-actions">
+                                {filters.mode === 'month' && !hasExtraFilters ? (
+                                    <button
+                                        type="button"
+                                        className="dashboard-secondary"
+                                        onClick={() => {
+                                            const next: DashboardFilters = { ...filters, mode: 'all' };
+                                            setFilters(next);
+                                            setPage(1);
+                                            syncUrl(next, 1, rowsPerPage);
+                                        }}
+                                    >
+                                        Show all dates
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        className="dashboard-secondary"
+                                        onClick={() => {
+                                            const defaults = defaultDashboardFilters();
+                                            setFilters(defaults);
+                                            setPage(1);
+                                            syncUrl(defaults, 1, rowsPerPage);
+                                        }}
+                                    >
+                                        Clear filters
+                                    </button>
+                                )}
+                            </div>
                         </div>
                     )}
 
@@ -357,7 +626,8 @@ export default function DataPrint({
                         <>
                             <table className="dashboard-table" aria-label="Income and expense records">
                                 <colgroup>
-                                    <col className="dashboard-col-transaction" />
+                                    <col className="dashboard-col-date" />
+                                    <col />
                                     <col className="dashboard-col-bank" />
                                     <col className="dashboard-col-type" />
                                     <col className="dashboard-col-amount" />
@@ -365,10 +635,11 @@ export default function DataPrint({
                                 </colgroup>
                                 <thead>
                                     <tr>
-                                        <th scope="col">Transaction</th>
+                                        <th scope="col">Date</th>
+                                        <th scope="col">Description</th>
                                         <th scope="col">Bank / account</th>
                                         <th scope="col">Type</th>
-                                        <th scope="col">Amount</th>
+                                        <th scope="col" className="dashboard-amount-heading">Amount</th>
                                         <th scope="col">Actions</th>
                                     </tr>
                                 </thead>
@@ -376,24 +647,23 @@ export default function DataPrint({
                                     {data.UserAllDAta.map(entry => {
                                         const isIncome = entry.amountType === 'Credit';
                                         const isDeleting = deleting === entry._id;
+                                        const description = entry.description?.trim();
                                         const entryCurrency = normalizeCurrency(entry.currency);
                                         const showExplicitCurrency = hasMultiOverallCurrencies || entryCurrency !== DEFAULT_CURRENCY;
 
                                         return (
                                             <tr key={entry._id} data-editing={editingId === entry._id}>
+                                                <td className="dashboard-transaction-date">
+                                                    <time dateTime={entry.date}>{formatDisplayDate(entry.date)}</time>
+                                                </td>
                                                 <td className="dashboard-transaction-description">
-                                                    <div className="dashboard-transaction-info">
-                                                        <span className="dashboard-transaction-icon" data-type={isIncome ? 'income' : 'expense'}>
-                                                            {isIncome ? <LuArrowDownLeft aria-hidden="true" /> : <LuArrowUpRight aria-hidden="true" />}
-                                                        </span>
-                                                        <div>
-                                                            <strong>{entry.description?.trim() || (isIncome ? 'Income' : 'Expense')}</strong>
-                                                            <time dateTime={entry.date}>{formatDisplayDate(entry.date)}</time>
-                                                        </div>
-                                                    </div>
+                                                    <span className="dashboard-description-label" aria-hidden="true">Description</span>
+                                                    {description || <span className="dashboard-description-empty">No description</span>}
                                                 </td>
                                                 <td className="dashboard-transaction-bank">
-                                                    <span>{entry.bankName?.trim() || '—'}</span>
+                                                    {entry.bankName?.trim()
+                                                        ? <span className="dashboard-bank-pill">{entry.bankName.trim()}</span>
+                                                        : <span>—</span>}
                                                 </td>
                                                 <td className="dashboard-transaction-kind">
                                                     <span className="dashboard-type-badge" data-type={isIncome ? 'income' : 'expense'}>
@@ -410,11 +680,11 @@ export default function DataPrint({
                                                         <button
                                                             type="button"
                                                             disabled={busy}
-                                                            aria-label="Edit"
+                                                            className="dashboard-row-edit-button"
                                                             title="Edit transaction"
                                                             onClick={() => onEdit(entry)}
                                                         >
-                                                            <LuPencil aria-hidden="true" />
+                                                            <LuPencil aria-hidden="true" /> Edit
                                                         </button>
                                                         <button
                                                             type="button"

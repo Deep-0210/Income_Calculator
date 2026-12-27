@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { suggestDescription } from './DescriptionSuggestion';
+import { adaptDescriptionDirection, extractCounterpartyKey, suggestDescription } from './DescriptionSuggestion';
 
 describe('suggestDescription', () => {
     test('expands truncated LAST FIRST UPI names using VPA handle for Credit and Debit', () => {
@@ -175,5 +175,25 @@ describe('suggestDescription', () => {
         expect(result).toBeDefined();
         expect(result!.suggested.length).toBeLessThanOrEqual(500);
         expect(result!.suggested).toContain('Redacted');
+    });
+
+    test('groups recurring counterparties including phone-number VPAs and adapts direction prefixes', () => {
+        const firstKey = extractCounterpartyKey({
+            description: 'UPIAR/652227896467/DR/Deep Muk /HDFC/9726500573@yes',
+        });
+        const secondKey = extractCounterpartyKey({
+            description: 'UPIAB/652206924018/CR/Deep Muk /HDFC/9726500573@yes',
+        });
+        const thirdKey = extractCounterpartyKey({
+            description: 'UPIAB/652229926379/CR/THAKAR A /ICIC/8890597347@yes',
+        });
+        expect(firstKey).toBeDefined();
+        expect(firstKey).toBe(secondKey);
+        expect(firstKey).not.toBe(thirdKey);
+        expect(extractCounterpartyKey({ description: 'Fuel purchase' })).toBeUndefined();
+
+        expect(adaptDescriptionDirection('Paid to Deep Mukesh', 'Credit')).toBe('Received from Deep Mukesh');
+        expect(adaptDescriptionDirection('Received from Deep Mukesh', 'Debit')).toBe('Paid to Deep Mukesh');
+        expect(adaptDescriptionDirection('Office Rent', 'Debit')).toBe('Office Rent');
     });
 });

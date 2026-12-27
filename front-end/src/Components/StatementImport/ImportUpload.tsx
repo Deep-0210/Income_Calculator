@@ -14,6 +14,7 @@ interface ImportUploadProps {
     bankError: string;
     file: File | null;
     password: string;
+    passwordFeedback?: { message: string; incorrect: boolean };
     protectedPdf: boolean;
     showPassword: boolean;
     reading: boolean;
@@ -42,6 +43,7 @@ export default function ImportUpload(props: ImportUploadProps) {
         bankError,
         file,
         password,
+        passwordFeedback,
         protectedPdf,
         showPassword,
         reading,
@@ -130,6 +132,10 @@ export default function ImportUpload(props: ImportUploadProps) {
                 <div
                     className="import-drop"
                     data-dragging={dragging}
+                    data-disabled={reading || undefined}
+                    onClick={() => {
+                        if (!reading) pickerRef.current?.click();
+                    }}
                     onDragOver={event => {
                         event.preventDefault();
                         if (!reading) setDragging(true);
@@ -143,7 +149,7 @@ export default function ImportUpload(props: ImportUploadProps) {
                 >
                     <div className="import-upload-icon"><LuFileUp aria-hidden="true" /></div>
                     <strong>Choose a PDF bank statement</strong>
-                    <p>Drop a file here or browse. Up to 10 MiB and 100 pages.</p>
+                    <p>Drop a file here or click anywhere to browse. Up to 10 MiB and 100 pages.</p>
                     <input
                         ref={pickerRef}
                         id="statement-file"
@@ -151,6 +157,7 @@ export default function ImportUpload(props: ImportUploadProps) {
                         accept="application/pdf,.pdf"
                         hidden
                         disabled={reading}
+                        onClick={event => event.stopPropagation()}
                         onChange={event => {
                             onChooseFiles(event.currentTarget.files);
                             event.currentTarget.value = '';
@@ -160,7 +167,10 @@ export default function ImportUpload(props: ImportUploadProps) {
                         className="dashboard-secondary"
                         type="button"
                         disabled={reading}
-                        onClick={() => pickerRef.current?.click()}
+                        onClick={event => {
+                            event.stopPropagation();
+                            pickerRef.current?.click();
+                        }}
                     >
                         Browse files
                     </button>
@@ -199,6 +209,8 @@ export default function ImportUpload(props: ImportUploadProps) {
                                 autoCapitalize="none"
                                 spellCheck={false}
                                 required={protectedPdf}
+                                aria-invalid={passwordFeedback?.incorrect || undefined}
+                                aria-describedby={passwordFeedback ? 'statement-password-feedback' : undefined}
                                 readOnly={reading}
                                 onChange={event => onPasswordChange(event.target.value)}
                             />
@@ -211,6 +223,12 @@ export default function ImportUpload(props: ImportUploadProps) {
                                 {showPassword ? <LuEyeOff aria-hidden="true" /> : <LuEye aria-hidden="true" />}
                             </button>
                         </div>
+                        {passwordFeedback && (
+                            <p id="statement-password-feedback" role={passwordFeedback.incorrect ? 'alert' : 'status'}
+                                className={passwordFeedback.incorrect ? 'dashboard-field-error' : 'import-password-hint'}>
+                                {passwordFeedback.message}
+                            </p>
+                        )}
                     </div>
                 )}
 

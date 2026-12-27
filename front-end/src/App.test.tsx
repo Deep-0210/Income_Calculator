@@ -163,7 +163,9 @@ test('uses the transaction collection and item routes when creating, editing and
     });
     vi.stubGlobal('fetch', fetchMock);
     render(<App />);
-    await screen.findByText('Sample expense');
+    const descriptionCell = await screen.findByRole('cell', { name: 'Sample expense' });
+    expect(descriptionCell).toBeVisible();
+    expect(screen.getByRole('columnheader', { name: 'Description' })).toBeVisible();
     expect(screen.getByRole('cell', { name: 'SBI' })).toBeInTheDocument();
     const bankSelect = screen.getByLabelText('Bank / account', { exact: false });
     expect(bankSelect.tagName).toBe('SELECT');
@@ -171,8 +173,8 @@ test('uses the transaction collection and item routes when creating, editing and
     expect(bankSelect).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
     expect(await screen.findByText('Amount is required')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Add bank' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'Add bank' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Manage banks' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Manage banks' }));
     fireEvent.change(screen.getByLabelText('Bank name'), { target: { value: 'sbi' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save bank' }));
     expect(await screen.findByText('A bank with this name already exists.')).toBeInTheDocument();
@@ -207,7 +209,7 @@ test('uses the transaction collection and item routes when creating, editing and
     expect(screen.getByRole('radio', { name: 'Expense' })).not.toBeChecked();
     expect(bankSelect).toHaveValue('');
     expect(screen.getByRole('heading', { name: 'New transaction' })).toHaveFocus();
-    screen.getByRole('button', { name: 'Add bank' }).focus();
+    screen.getByRole('button', { name: 'Manage banks' }).focus();
     expect(amountInput).toHaveAttribute('aria-invalid', 'false');
     expect(screen.queryByText('Amount is required')).not.toBeInTheDocument();
 
@@ -237,13 +239,24 @@ test('applies bank, type, search and custom date filters to the transaction API 
     vi.stubGlobal('fetch', fetchMock);
     const firstRender = render(<App />);
     await screen.findByText('No records for this month.');
-    fireEvent.change(screen.getByLabelText('Period'), { target: { value: 'range' } });
-    fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-01-31' } });
-    fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-01-01' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-    expect(screen.getByText('Choose a valid start and end date.')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('From date'), { target: { value: '2026-01-01' } });
-    fireEvent.change(screen.getByLabelText('To date'), { target: { value: '2026-01-31' } });
+    // Period, month, and year dropdowns were replaced by quick period controls + Custom date range picker
+    expect(screen.queryByLabelText('Period')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Month')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Year')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Custom' }));
+    const rangeDialog = await screen.findByRole('dialog', { name: 'Custom date range' });
+    fireEvent.change(within(rangeDialog).getByLabelText('From date'), { target: { value: '2026-01-31' } });
+    fireEvent.change(within(rangeDialog).getByLabelText('To date'), { target: { value: '2026-01-01' } });
+    fireEvent.click(within(rangeDialog).getByRole('button', { name: 'Apply range' }));
+    expect(within(rangeDialog).getByText('Choose a valid start and end date.')).toBeInTheDocument();
+
+    fireEvent.change(within(rangeDialog).getByLabelText('From date'), { target: { value: '2026-01-01' } });
+    fireEvent.change(within(rangeDialog).getByLabelText('To date'), { target: { value: '2026-01-31' } });
+    fireEvent.click(within(rangeDialog).getByRole('button', { name: 'Apply range' }));
+    expect(screen.queryByRole('dialog', { name: 'Custom date range' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+
     const bankFilter = screen.getByLabelText('Bank', { exact: true });
     await waitFor(() => expect(bankFilter).toHaveTextContent('SBI'));
     expect(within(bankFilter).getAllByRole('option').map(option => option.textContent)).toEqual(['All banks', 'SBI']);
@@ -259,9 +272,7 @@ test('applies bank, type, search and custom date filters to the transaction API 
     firstRender.unmount();
     render(<App />);
     await screen.findByText('No transactions match these filters.');
-    expect(screen.getByLabelText('Period')).toHaveValue('range');
-    expect(screen.getByLabelText('From date')).toHaveValue('2026-01-01');
-    expect(screen.getByLabelText('To date')).toHaveValue('2026-01-31');
+    expect(screen.getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
     const reloadedBankFilter = screen.getByLabelText('Bank', { exact: true });
     await waitFor(() => expect(reloadedBankFilter).toHaveValue(bank._id));
     expect(screen.getByLabelText('Type', { exact: true })).toHaveValue('Debit');
@@ -269,8 +280,17 @@ test('applies bank, type, search and custom date filters to the transaction API 
 
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
     await screen.findByText('No records for this month.');
-    expect(screen.getByLabelText('Period')).toHaveValue('month');
+    expect(screen.getByRole('button', { name: 'This month' })).toHaveAttribute('aria-pressed', 'true');
     expect(reloadedBankFilter).toHaveValue('');
+    expect(window.location.search).toBe('');
+
+    // Empty state shortcuts let users jump straight to all dates or clear active filters
+    fireEvent.click(screen.getByRole('button', { name: 'Show all dates' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'All time' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(window.location.search).toBe('?period=all');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    await screen.findByText('No records for this month.');
+    expect(screen.getByRole('button', { name: 'This month' })).toHaveAttribute('aria-pressed', 'true');
     expect(window.location.search).toBe('');
 });
 
@@ -525,7 +545,7 @@ test('lists, renames and deletes banks inside the Manage banks popup', async () 
     const bankSelect = await screen.findByLabelText('Bank / account', { exact: false });
     await waitFor(() => expect(bankSelect).toBeEnabled());
     fireEvent.change(bankSelect, { target: { value: hdfc._id } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add bank' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Manage banks' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Manage banks' });
     expect(within(dialog).getByText('Saved banks (2)')).toBeInTheDocument();
@@ -681,4 +701,74 @@ test('groups multi-currency balances separately and locks transaction currency t
             }),
         }),
     ));
+});
+
+test('supports one-click quick period pills, quick type tabs, active filter chips, top Manage banks trigger, and quick entry helpers', async () => {
+    window.history.replaceState({}, '', '/dashboard');
+    const hdfc = { _id: '111111111111111111111111', name: 'HDFC' };
+    const fetchMock = vi.fn(async (url: string) => {
+        if (url.endsWith('/api/v1/auth/session')) return json({ name: 'Test User', email: 'user@example.com' });
+        if (url.endsWith('/api/v1/banks')) return json([hdfc]);
+        if (url.includes('/api/v1/transactions?')) {
+            return json({
+                ...emptyAmounts,
+                totalCount: 1,
+                CreditData: [{ totalCreditAmount: 5000 }],
+                UserAllDAta: [
+                    { _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', amount: 5000, amountType: 'Credit', bankId: hdfc._id, bankName: 'HDFC', date: '2026-02-01', description: 'Salary' },
+                ],
+            });
+        }
+        return json({ Message: 'Route not found' }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+
+    // Primary navigation indicates current page
+    const primaryNav = await screen.findByRole('navigation', { name: 'Primary' });
+    expect(within(primaryNav).getByRole('link', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+    expect(within(primaryNav).getByRole('link', { name: 'Import statement' })).not.toHaveAttribute('aria-current');
+
+    // Quick period pills (Today, This week, Last week, Past 6 months, All time, This month)
+    const quickPeriods = screen.getByRole('group', { name: 'Quick periods' });
+    fireEvent.click(within(quickPeriods).getByRole('button', { name: 'Today' }));
+    await waitFor(() => expect(within(quickPeriods).getByRole('button', { name: 'Today' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(window.location.search).toMatch(/^\?from=\d{4}-\d{2}-\d{2}&to=\d{4}-\d{2}-\d{2}$/);
+
+    fireEvent.click(within(quickPeriods).getByRole('button', { name: 'This week' }));
+    await waitFor(() => expect(within(quickPeriods).getByRole('button', { name: 'This week' })).toHaveAttribute('aria-pressed', 'true'));
+
+    fireEvent.click(within(quickPeriods).getByRole('button', { name: 'Last week' }));
+    await waitFor(() => expect(within(quickPeriods).getByRole('button', { name: 'Last week' })).toHaveAttribute('aria-pressed', 'true'));
+
+    fireEvent.click(within(quickPeriods).getByRole('button', { name: 'Past 6 months' }));
+    await waitFor(() => expect(within(quickPeriods).getByRole('button', { name: 'Past 6 months' })).toHaveAttribute('aria-pressed', 'true'));
+
+    fireEvent.click(within(quickPeriods).getByRole('button', { name: 'All time' }));
+    await waitFor(() => expect(window.location.search).toBe('?period=all'));
+    expect(screen.getByRole('button', { name: 'Remove filter Period: All dates' })).toBeInTheDocument();
+
+    // Quick type tab filters immediately and removing its chip clears it
+    fireEvent.click(screen.getByRole('button', { name: 'Income only' }));
+    await waitFor(() => expect(window.location.search).toBe('?period=all&amountType=Credit'));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove filter Type: Income' }));
+    await waitFor(() => expect(window.location.search).toBe('?period=all'));
+
+    // Back to This month in one click
+    fireEvent.click(within(quickPeriods).getByRole('button', { name: 'This month' }));
+    await waitFor(() => expect(window.location.search).toBe(''));
+
+    // Top Manage banks trigger opens the shared bank management dialog
+    fireEvent.click(screen.getByRole('button', { name: 'Manage banks' }));
+    const bankDialog = await screen.findByRole('dialog', { name: 'Manage banks' });
+    fireEvent.click(within(bankDialog).getAllByRole('button', { name: 'Close' })[0]);
+
+    // Quick-add transaction shows live formatted amount preview and one-click Yesterday chip
+    const amountInput = screen.getByLabelText('Amount', { exact: true });
+    fireEvent.change(amountInput, { target: { value: '12500' } });
+    expect(await screen.findByText('= ₹12,500.00 INR')).toBeInTheDocument();
+
+    const yesterdayButton = screen.getByRole('button', { name: 'Yesterday' });
+    fireEvent.click(yesterdayButton);
+    expect(yesterdayButton).toHaveAttribute('aria-pressed', 'true');
 });

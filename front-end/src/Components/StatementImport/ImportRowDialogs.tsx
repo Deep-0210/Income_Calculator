@@ -8,22 +8,43 @@ export const formatInr = (amount: number, currency: CurrencyCode = DEFAULT_CURRE
     formatMoney(amount, currency, false)
 );
 
+export interface RowEditOptions {
+    applyToSimilar?: boolean;
+    editNext?: boolean;
+}
+
 export function RowEditorDialog({
     row,
     currency = DEFAULT_CURRENCY,
     runningPaise,
+    suggestedDescription,
+    similarCount = 0,
+    hasNext = false,
     onSave,
     onCancel,
 }: {
     row: StatementRow;
     currency?: CurrencyCode;
     runningPaise?: number;
-    onSave: (row: StatementRow, runningPaise?: number) => void;
+    suggestedDescription?: string;
+    similarCount?: number;
+    hasNext?: boolean;
+    onSave: (row: StatementRow, runningPaise?: number, options?: RowEditOptions) => void;
     onCancel: () => void;
 }) {
     return (
         <StatementImportDialog title="Edit transaction" onCancel={onCancel}>
-            <StatementRowForm row={row} currency={currency} runningPaise={runningPaise} onSave={onSave} onCancel={onCancel} />
+            <StatementRowForm
+                key={row.sourceRowId}
+                row={row}
+                currency={currency}
+                runningPaise={runningPaise}
+                suggestedDescription={suggestedDescription}
+                similarCount={similarCount}
+                hasNext={hasNext}
+                onSave={onSave}
+                onCancel={onCancel}
+            />
         </StatementImportDialog>
     );
 }
@@ -33,6 +54,9 @@ export function StatementRowForm({
     currency = DEFAULT_CURRENCY,
     recover = false,
     runningPaise,
+    suggestedDescription,
+    similarCount = 0,
+    hasNext = false,
     onSave,
     onCancel,
 }: {
@@ -40,10 +64,15 @@ export function StatementRowForm({
     currency?: CurrencyCode;
     recover?: boolean;
     runningPaise?: number;
-    onSave: (row: StatementRow, runningPaise?: number) => void;
+    suggestedDescription?: string;
+    similarCount?: number;
+    hasNext?: boolean;
+    onSave: (row: StatementRow, runningPaise?: number, options?: RowEditOptions) => void;
     onCancel: () => void;
 }) {
     const [amountDate, setAmountDate] = useState(row.amountDate);
+    const [description, setDescription] = useState(row.description);
+    const [applyToSimilar, setApplyToSimilar] = useState(false);
     const [error, setError] = useState('');
     const includeBalance = /-m/.test(row.sourceRowId);
     const exponent = currencyExponent(currency);
@@ -55,11 +84,13 @@ export function StatementRowForm({
         const data = new FormData(event.currentTarget);
         const amountText = String(data.get('amount') ?? '');
         const amount = Number(amountText);
-        const description = String(data.get('description') ?? '').trim();
+        const nextDescription = description.trim();
         const reference = String(data.get('reference') ?? '').trim();
         const direction = data.get('direction');
         const balance = String(data.get('running-balance') ?? '').trim();
         const paise = balance ? Math.round(Number(balance) * factor) : undefined;
+        const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
+        const editNext = !recover && hasNext && submitter?.value === 'next';
 
         const date = new Date(`${amountDate}T00:00:00Z`);
         if (!/^\d{4}-\d{2}-\d{2}$/.test(amountDate) || amountDate < '1900-01-01'
@@ -74,8 +105,10 @@ export function StatementRowForm({
             event.currentTarget.querySelector<HTMLInputElement>('#import-edit-amount')?.focus();
             return;
         }
-        if (description.length > 500 || reference.length > 128) {
-            setError('Use up to 500 characters for the description and 128 for the reference.');
+        if (nextDescription.length > 500 || (recover && reference.length > 128)) {
+            setError(recover
+                ? 'Use up to 500 characters for the description and 128 for the reference.'
+                : 'Use up to 500 characters for the description.');
             return;
         }
         if (direction !== 'Credit' && direction !== 'Debit') {
@@ -95,15 +128,64 @@ export function StatementRowForm({
             amountDate,
             amount,
             amountMinor: toMinorUnitString(amount, currency),
-            description,
-            reference: reference || undefined,
+            description: nextDescription,
+            reference: recover ? reference || undefined : row.reference,
             amountType: direction,
-        }, paise);
+        }, paise, { applyToSimilar, editNext });
     }
+
+    const descriptionField = (
+        <div className="dashboard-field">
+            <div className="import-dialog-field-header">
+                <label htmlFor="import-edit-description">Description</label>
+                {!recover && <small className="import-dialog-shortcut">Ctrl+Enter to save</small>}
+            </div>
+            <textarea
+                id="import-edit-description"
+                name="description"
+                className="dashboard-input"
+                maxLength={500}
+                value={description}
+                autoFocus={!recover}
+                onChange={event => setDescription(event.target.value)}
+                onKeyDown={event => {
+                    if (!recover && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+                        event.preventDefault();
+                        event.currentTarget.form?.requestSubmit();
+                    }
+                }}
+            />
+            {!recover && suggestedDescription && description.trim() !== suggestedDescription && (
+                <button
+                    type="button"
+                    className="dashboard-text-action import-dialog-suggestion"
+                    onClick={() => setDescription(suggestedDescription)}
+                >
+                    Fill suggested: "{suggestedDescription}"
+                </button>
+            )}
+        </div>
+    );
+
+    const amountField = (
+        <div className="dashboard-field">
+            <label htmlFor="import-edit-amount">Amount ({currency})</label>
+            <input
+                id="import-edit-amount"
+                name="amount"
+                className="dashboard-input"
+                inputMode="decimal"
+                defaultValue={row.amount || ''}
+                required
+                autoFocus={recover}
+            />
+        </div>
+    );
 
     return (
         <form className="import-form" onSubmit={submit}>
-            <div className="import-edit-grid">
+            {!recover && descriptionField}
+            <div className={`import-edit-grid${recover ? '' : ' import-edit-grid-3'}`}>
                 <div className="dashboard-field">
                     <label htmlFor="import-edit-date">Date</label>
                     <DatePickerField
@@ -124,41 +206,26 @@ export function StatementRowForm({
                         <option value="Debit">Debit</option>
                     </select>
                 </div>
+                {!recover && amountField}
             </div>
-            <div className="dashboard-field">
-                <label htmlFor="import-edit-description">Description</label>
-                <textarea
-                    id="import-edit-description"
-                    name="description"
-                    className="dashboard-input"
-                    maxLength={500}
-                    defaultValue={row.description}
-                />
-            </div>
-            <div className="import-edit-grid">
-                <div className="dashboard-field">
-                    <label htmlFor="import-edit-amount">Amount ({currency})</label>
-                    <input
-                        id="import-edit-amount"
-                        name="amount"
-                        className="dashboard-input"
-                        inputMode="decimal"
-                        defaultValue={row.amount || ''}
-                        required
-                        autoFocus
-                    />
-                </div>
-                <div className="dashboard-field">
-                    <label htmlFor="import-edit-reference">Reference (optional)</label>
-                    <input
-                        id="import-edit-reference"
-                        name="reference"
-                        className="dashboard-input"
-                        maxLength={128}
-                        defaultValue={row.reference}
-                    />
-                </div>
-            </div>
+            {recover && (
+                <>
+                    {descriptionField}
+                    <div className="import-edit-grid">
+                        {amountField}
+                        <div className="dashboard-field">
+                            <label htmlFor="import-edit-reference">Reference (optional)</label>
+                            <input
+                                id="import-edit-reference"
+                                name="reference"
+                                className="dashboard-input"
+                                maxLength={128}
+                                defaultValue={row.reference}
+                            />
+                        </div>
+                    </div>
+                </>
+            )}
             {includeBalance && (
                 <div className="dashboard-field">
                     <label htmlFor="import-running-balance">Running balance after this row (optional)</label>
@@ -166,9 +233,24 @@ export function StatementRowForm({
                         defaultValue={runningPaise === undefined ? '' : (runningPaise / factor).toFixed(exponent)} />
                 </div>
             )}
+            {!recover && similarCount > 0 && (
+                <label className="import-check">
+                    <input
+                        type="checkbox"
+                        checked={applyToSimilar}
+                        onChange={event => setApplyToSimilar(event.target.checked)}
+                    />
+                    Also apply description to {similarCount} matching {similarCount === 1 ? 'transaction' : 'transactions'}
+                </label>
+            )}
             {error && <p role="alert" className="dashboard-field-error">{error}</p>}
             <div className="dashboard-delete-actions">
                 <button className="dashboard-secondary" type="button" onClick={onCancel}>Cancel</button>
+                {!recover && hasNext && (
+                    <button className="dashboard-secondary" type="submit" value="next" name="saveAction">
+                        Save &amp; next
+                    </button>
+                )}
                 <button className="dashboard-primary" type="submit">{recover ? 'Add to review' : 'Save row'}</button>
             </div>
         </form>

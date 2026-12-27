@@ -181,7 +181,7 @@ function isUsableCounterparty(name: string): boolean {
     return true;
 }
 
-function parseUpi(raw: string): { counterparty?: string; remark?: string; rail: 'UPI' } | undefined {
+function parseUpi(raw: string): { counterparty?: string; remark?: string; vpa?: string; rail: 'UPI' } | undefined {
     if (!/^UPI(?:AB|AR|CR|DR|IN|OUT)?(?:[/\s-]|$)/i.test(raw)) return undefined;
     const parts = (raw.includes('/') ? raw.split('/') : raw.split('-')).map(part => cleanWhitespace(part)).filter(Boolean);
 
@@ -250,9 +250,10 @@ function parseUpi(raw: string): { counterparty?: string; remark?: string; rail: 
         }
     }
 
-    if (!counterparty) return undefined;
-    const remark = cleanRemark(remarkParts.join(' '), counterparty);
-    return { counterparty, remark, rail: 'UPI' };
+    const vpa = vpaTokens[0]?.toLowerCase();
+    if (!counterparty && !vpa) return undefined;
+    const remark = counterparty ? cleanRemark(remarkParts.join(' '), counterparty) : undefined;
+    return { counterparty, remark, vpa, rail: 'UPI' };
 }
 
 function parseTransferRail(raw: string): { counterparty?: string; remark?: string; rail: 'NEFT' | 'RTGS' | 'IMPS' } | undefined {
@@ -356,4 +357,27 @@ export function suggestDescription(
         counterparty: redactedCounterparty,
         rail: parsed.rail,
     };
+}
+
+export function extractCounterpartyKey(row: Pick<StatementRow, 'description'>): string | undefined {
+    const raw = cleanWhitespace(row.description);
+    if (!raw) return undefined;
+    const upi = parseUpi(raw);
+    if (upi) {
+        const keyParts = [upi.counterparty?.toLowerCase() ?? '', upi.vpa ?? ''].filter(Boolean);
+        return keyParts.length ? `upi:${keyParts.join('|')}` : undefined;
+    }
+    const parsed = parseTransferRail(raw) ?? parseGlobalRail(raw);
+    if (!parsed?.counterparty) return undefined;
+    return `${parsed.rail.toLowerCase()}:${parsed.counterparty.toLowerCase()}`;
+}
+
+export function adaptDescriptionDirection(
+    description: string,
+    targetAmountType: StatementRow['amountType'],
+): string {
+    const targetPrefix = targetAmountType === 'Credit' ? 'Received from ' : 'Paid to ';
+    if (/^Received from /i.test(description)) return `${targetPrefix}${description.slice('Received from '.length)}`;
+    if (/^Paid to /i.test(description)) return `${targetPrefix}${description.slice('Paid to '.length)}`;
+    return description;
 }

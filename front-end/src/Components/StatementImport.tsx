@@ -57,6 +57,7 @@ export default function StatementImport(props: DashboardSessionProps) {
     // Local PDF reading state
     const [file, setFile] = useState<File | null>(null);
     const [password, setPassword] = useState('');
+    const [passwordFeedback, setPasswordFeedback] = useState<{ message: string; incorrect: boolean }>();
     const [protectedPdf, setProtectedPdf] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
     const [reading, setReading] = useState(false);
@@ -217,6 +218,7 @@ export default function StatementImport(props: DashboardSessionProps) {
         extractionRef.current?.abort();
         setFile(null);
         setPassword('');
+        setPasswordFeedback(undefined);
         setProtectedPdf(false);
         setShowPassword(false);
         setStatement(null);
@@ -252,6 +254,7 @@ export default function StatementImport(props: DashboardSessionProps) {
         }
         setFile(selected);
         setPassword('');
+        setPasswordFeedback(undefined);
         setShowPassword(false);
         setProtectedPdf(false);
     }
@@ -265,6 +268,7 @@ export default function StatementImport(props: DashboardSessionProps) {
         setReading(true);
         setProgress(null);
         setError('');
+        setPasswordFeedback(undefined);
 
         try {
             const pdf = await import('../Service/PdfStatement');
@@ -300,7 +304,9 @@ export default function StatementImport(props: DashboardSessionProps) {
                 if (cause instanceof pdf.StatementPasswordError) {
                     setProtectedPdf(true);
                     setPassword('');
+                    setPasswordFeedback({ message: cause.message, incorrect: cause.incorrect });
                     requestAnimationFrame(() => passwordRef.current?.focus());
+                    return;
                 }
                 setError(cause instanceof Error ? cause.message : 'This PDF could not be read.');
             }
@@ -504,6 +510,7 @@ export default function StatementImport(props: DashboardSessionProps) {
                         bankError={bankError}
                         file={file}
                         password={password}
+                        passwordFeedback={passwordFeedback}
                         protectedPdf={protectedPdf}
                         showPassword={showPassword}
                         reading={reading}
@@ -533,6 +540,7 @@ export default function StatementImport(props: DashboardSessionProps) {
                         onClearDraft={clearDraft}
                         onPasswordChange={value => {
                             setPassword(value);
+                            setPasswordFeedback(undefined);
                             setError('');
                         }}
                         onToggleShowPassword={() => setShowPassword(value => !value)}

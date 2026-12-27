@@ -167,6 +167,7 @@ test('rechecks edits, asks about a balance difference, and imports updated value
     const original = previewed.mock.calls[0][0].find(row => row.description === 'Account fee')!;
     fireEvent.click(screen.getByRole('button', { name: /Edit Account fee/ }));
     const dialog = screen.getByRole('dialog', { name: 'Edit transaction' });
+    expect(within(dialog).queryByLabelText(/Reference/i)).not.toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Corrected account fee' } });
     fireEvent.change(within(dialog).getByLabelText('Amount (INR)'), { target: { value: '12.50' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save row' }));
@@ -220,6 +221,29 @@ test('does not let part of the statement save if possible duplicates require rev
     expect(await screen.findByRole('alert')).toHaveTextContent(/may already exist/);
     expect(screen.queryByRole('button', { name: /^Import \d transaction/ })).not.toBeInTheDocument();
     expect(posted).not.toHaveBeenCalled();
+});
+
+test('shows incorrect PDF password feedback on the input and clears it when the user retries', async () => {
+    const pdf = await import('../Service/PdfStatement');
+    vi.mocked(pdf.readPdfStatement)
+        .mockRejectedValueOnce(new pdf.StatementPasswordError(false))
+        .mockRejectedValueOnce(new pdf.StatementPasswordError(true));
+    await upload();
+    expect(await screen.findByText(/This statement is password-protected/)).toHaveAttribute('role', 'status');
+    const password = screen.getByLabelText('PDF password');
+    expect(password).not.toHaveAttribute('aria-invalid');
+
+    fireEvent.change(password, { target: { value: 'incorrect-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Read statement' }));
+    const error = await screen.findByRole('alert');
+    expect(error).toHaveTextContent('Incorrect PDF password.');
+    expect(error).toHaveClass('dashboard-field-error');
+    expect(password).toHaveAttribute('aria-invalid', 'true');
+    expect(password).toHaveAccessibleDescription(/Incorrect PDF password/);
+
+    fireEvent.change(password, { target: { value: 'new-password' } });
+    expect(screen.queryByText(/Incorrect PDF password/)).not.toBeInTheDocument();
+    expect(password).not.toHaveAttribute('aria-invalid');
 });
 
 test('accepts, dismisses, undoes, and batch-applies smart description suggestions while preserving row identity', async () => {
@@ -284,5 +308,106 @@ test('accepts, dismisses, undoes, and batch-applies smart description suggestion
     expect(posted.mock.calls[0][0]).toEqual(expect.arrayContaining([
         expect.objectContaining({ sourceRowId: upiOriginal.sourceRowId, description: 'Received from Abhishek Patel', amountDate: '2026-04-15', amount: 500, amountType: 'Credit' }),
         expect.objectContaining({ sourceRowId: originalRows[1].sourceRowId, description: 'Received from Acme Payroll' }),
+    ]));
+});
+
+test('supports inline Customize/Rename with Enter/Escape, Save & next in Edit dialog, and bulk update of matching rows', async () => {
+    activePages = [[
+        ...line(745, ['Currency: INR']),
+        ...line(700, ['Date', 'Description', 'Debit', 'Credit', 'Balance']),
+        ...line(675, ['2026-04-15', 'UPIAR/652227896467/DR/Deep Muk /HDFC/9726500573@yes', '100.00', '', '900.00']),
+        ...line(650, ['2026-04-16', 'UPIAR/652206924018/DR/Deep Muk /HDFC/9726500573@yes', '50.00', '', '850.00']),
+        ...line(625, ['2026-04-17', 'UPIAB/652229926379/CR/THAKAR A /ICIC/8890597347@yes', '', '200.00', '1,050.00']),
+    ]];
+
+    const { posted, previewed } = await upload();
+    await screen.findByRole('button', { name: 'Import 3 transactions' });
+
+    // Customize suggestion inline on row 1, opt in to update the matching row 2, and press Enter
+    fireEvent.click(screen.getByRole('button', { name: /Customize suggested description "Paid to Deep Muk" on 2026-04-15/ }));
+    const inlineInput = screen.getByLabelText('Rename description on 2026-04-15');
+    expect(inlineInput).toHaveValue('Paid to Deep Muk');
+    fireEvent.keyDown(inlineInput, { key: 'Escape' });
+    expect(screen.queryByLabelText('Rename description on 2026-04-15')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Customize suggested description "Paid to Deep Muk" on 2026-04-15/ }));
+    const activeInput = screen.getByLabelText('Rename description on 2026-04-15');
+    fireEvent.change(activeInput, { target: { value: 'Paid to Deep Mukesh' } });
+    fireEvent.click(screen.getByLabelText('Update 1 similar'));
+    fireEvent.keyDown(activeInput, { key: 'Enter' });
+
+    await waitFor(() => expect(previewed).toHaveBeenCalledTimes(2));
+    const preview = screen.getByRole('table', { name: 'Parsed transactions' });
+    expect(within(preview).getAllByText('Paid to Deep Mukesh')).toHaveLength(2);
+
+    // Open Edit modal on row 2, advance straight to row 3 via Save & next, fill suggestion and finish
+    const editButtons = screen.getAllByRole('button', { name: /Edit Paid to Deep Mukesh/ });
+    fireEvent.click(editButtons[1]);
+    const dialog = screen.getByRole('dialog', { name: 'Edit transaction' });
+    expect(within(dialog).getByLabelText('Description')).toHaveFocus();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save & next' }));
+
+    // Dialog transitions directly to row 3 (THAKAR A), showing one-click suggestion fill
+    await waitFor(() => {
+        expect(within(screen.getByRole('dialog', { name: 'Edit transaction' })).getByLabelText('Description')).toHaveValue(
+            'UPIAB/652229926379/CR/THAKAR A /ICIC/8890597347@yes',
+        );
+    });
+    const nextDialog = screen.getByRole('dialog', { name: 'Edit transaction' });
+    fireEvent.click(within(nextDialog).getByRole('button', { name: /Fill suggested: "Received from Thakar A"/ }));
+    fireEvent.change(within(nextDialog).getByLabelText('Description'), { target: { value: 'Received from Ajay Thakar' } });
+    fireEvent.click(within(nextDialog).getByRole('button', { name: 'Save row' }));
+
+    await waitFor(() => expect(previewed).toHaveBeenCalledTimes(3));
+    expect(within(preview).getByText('Received from Ajay Thakar')).toBeVisible();
+
+    // Reset changes in Actions restores row 3 cleanly back to the original extracted value
+    fireEvent.click(screen.getByRole('button', { name: 'Reset changes on 2026-04-17' }));
+    expect(within(preview).getByText('UPIAB/652229926379/CR/THAKAR A /ICIC/8890597347@yes')).toBeVisible();
+    await waitFor(() => expect(previewed).toHaveBeenCalledTimes(4));
+
+    // In-review search narrows visible rows quickly without hitting server preview again
+    const searchInput = screen.getByLabelText('Search imported transactions');
+    fireEvent.change(searchInput, { target: { value: 'THAKAR' } });
+    expect(within(preview).queryByText('Paid to Deep Mukesh')).not.toBeInTheDocument();
+    expect(within(preview).getByText('UPIAB/652229926379/CR/THAKAR A /ICIC/8890597347@yes')).toBeVisible();
+    fireEvent.change(searchInput, { target: { value: 'nonexistent-query' } });
+    expect(screen.getByText(/No transactions matching/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(within(preview).getAllByText('Paid to Deep Mukesh')).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 transactions' }));
+    await screen.findByRole('heading', { name: 'Import complete' });
+    expect(posted).toHaveBeenCalledWith([
+        expect.objectContaining({ description: 'Paid to Deep Mukesh' }),
+        expect.objectContaining({ description: 'Paid to Deep Mukesh' }),
+        expect.objectContaining({ description: 'UPIAB/652229926379/CR/THAKAR A /ICIC/8890597347@yes' }),
+    ]);
+});
+
+test('hides Reference in parsed row edit dialog while preserving extracted bank reference on save', async () => {
+    const row6Cols = (y: number, cols: string[]): PositionedText[] => {
+        const xs = [29, 99, 179, 361, 439, 515];
+        return cols.flatMap((text, idx) => text ? [{ text, page: 1, y, x: xs[idx], width: text.length * 4.5, height: 10 }] : []);
+    };
+    activePages = [[
+        ...row6Cols(745, ['Currency: INR']),
+        ...row6Cols(700, ['Date', 'Reference', 'Description', 'Debit', 'Credit', 'Balance']),
+        ...row6Cols(675, ['2026-04-15', 'V32799657', 'UPIAB/615647927697/CR/PATEL MU /UBIN/mukesh010669-1', '', '10,000.00', '14,654.31']),
+        ...row6Cols(650, ['2026-04-16', 'V36500413', 'Service fee', '100.00', '', '14,554.31']),
+    ]];
+
+    const { posted } = await upload();
+    await screen.findByRole('button', { name: 'Import 2 transactions' });
+    fireEvent.click(screen.getByRole('button', { name: /Edit UPIAB\/615647927697/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Edit transaction' });
+    expect(within(dialog).queryByLabelText(/Reference/i)).not.toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('Description'), { target: { value: 'Received from Mukesh Patel' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save row' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Import 2 transactions' }));
+    await screen.findByRole('heading', { name: 'Import complete' });
+    expect(posted).toHaveBeenCalledWith(expect.arrayContaining([
+        expect.objectContaining({ description: 'Received from Mukesh Patel', reference: 'V32799657' }),
     ]));
 });
