@@ -6,8 +6,9 @@ import StatementImportDialog from '../StatementImportDialog';
 import type { PagePosition, StatementPage } from '../Types/StatementImport';
 import useSourcePage from './useSourcePage';
 
-export default function MarkTableDialog({ page, pdf, initial, onApply, onClose }: {
+export default function MarkTableDialog({ page, totalPages, pdf, initial, onApply, onClose }: {
     page: StatementPage;
+    totalPages?: number;
     pdf: StatementPdfSession;
     initial?: MarkedTableArea;
     onApply: (area: MarkedTableArea) => string | undefined;
@@ -27,6 +28,7 @@ export default function MarkTableDialog({ page, pdf, initial, onApply, onClose }
     const [area, setArea] = useState<PageBounds>();
     const [headers, setHeaders] = useState<ReturnType<StatementPdfSession['tableHeaders']>>([]);
     const [header, setHeader] = useState('');
+    const [allPages, setAllPages] = useState(() => Boolean(initial?.allPages ?? ((totalPages ?? 1) > 1)));
     const [error, setError] = useState('');
     const rectangle = corners.length === 2 ? pageBounds(corners[0], corners[1]) : undefined;
     const point = cursor ?? corners[0];
@@ -107,14 +109,29 @@ export default function MarkTableDialog({ page, pdf, initial, onApply, onClose }
                 </div>
             </div>
             {area && (
-                <div className="dashboard-field">
-                    <label htmlFor="marked-table-header">Header row</label>
-                    <select id="marked-table-header" className="dashboard-input" value={header} onChange={event => { setHeader(event.target.value); setError(''); }}>
-                        <option value="">Select the row with column names</option>
-                        <option value="none">No header, use numbered columns</option>
-                        {headers.map((item, index) => <option key={index} value={index}>{item.label}</option>)}
-                    </select>
-                </div>
+                <>
+                    <div className="dashboard-field">
+                        <label htmlFor="marked-table-header">Header row</label>
+                        <select id="marked-table-header" className="dashboard-input" value={header} onChange={event => { setHeader(event.target.value); setError(''); }}>
+                            <option value="">Select the row with column names</option>
+                            <option value="none">No header, use numbered columns</option>
+                            {headers.map((item, index) => <option key={index} value={index}>{item.label}</option>)}
+                        </select>
+                    </div>
+                    {(totalPages ?? 1) > 1 && (
+                        <div className="import-mapper-save">
+                            <input
+                                id="marked-table-all-pages"
+                                type="checkbox"
+                                checked={allPages}
+                                onChange={event => setAllPages(event.target.checked)}
+                            />
+                            <label htmlFor="marked-table-all-pages">
+                                Apply this table area to all pages (1–{totalPages})
+                            </label>
+                        </div>
+                    )}
+                </>
             )}
             {error && <p role="alert" className="import-warning">{error}</p>}
             <div className="import-actions">
@@ -126,7 +143,12 @@ export default function MarkTableDialog({ page, pdf, initial, onApply, onClose }
                     <>
                         <button className="dashboard-secondary" type="button" onClick={() => { setArea(undefined); setError(''); }}>Change area</button>
                         <button className="dashboard-primary" type="button" disabled={!header} onClick={() => {
-                            setError(onApply({ page: page.page, bounds: area, header: activeHeader?.position ?? null }) ?? '');
+                            setError(onApply({
+                                page: page.page,
+                                bounds: area,
+                                header: activeHeader?.position ?? null,
+                                allPages: (totalPages ?? 1) > 1 ? allPages : false,
+                            }) ?? '');
                         }}>Match columns</button>
                     </>
                 ) : status === 'ready' && (

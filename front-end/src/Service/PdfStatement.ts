@@ -1,6 +1,6 @@
 import { getDocument, GlobalWorkerOptions, OPS, PasswordException, PasswordResponses, type PDFPageProxy } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import type { PagePosition, ParsedStatement, PositionedText, StatementPage, StatementReadProgress } from '../Components/Types/StatementImport';
+import { DEFAULT_OCR_LANGUAGE, type OcrLanguage, type PagePosition, type ParsedStatement, type PositionedText, type StatementPage, type StatementReadProgress } from '../Components/Types/StatementImport';
 import { CurrencyCode, DEFAULT_CURRENCY } from '../Utils/currency';
 import { prepareStatement, StatementTableError } from './StatementParsers';
 import { countTransactionLines, hasTransactionLine, mergeScanText, PageRasterSurface, retainScanLocators, shouldRunInitialScan } from './StatementParsers/ScanLayout';
@@ -154,6 +154,7 @@ export async function readPdfStatement(
     signal: AbortSignal,
     report: ReportProgress,
     targetCurrency: CurrencyCode = DEFAULT_CURRENCY,
+    ocrLanguage: OcrLanguage = DEFAULT_OCR_LANGUAGE,
 ): Promise<{ extraction: StatementExtraction; session?: StatementPdfSession }> {
     if (file.size > maxPdfBytes) throw new Error('Choose a PDF that is 10 MiB or smaller.');
     if (!file.size) throw new Error('The selected file is empty.');
@@ -201,7 +202,7 @@ export async function readPdfStatement(
             update();
             try {
                 const module = await interruptible(import('./StatementOcr'), scanSignal);
-                ocr ??= module.createStatementOcr();
+                ocr ??= module.createStatementOcr(ocrLanguage);
                 const scanned = await ocr.recognize(page, content.rotation, dpi, scanSignal, update);
                 if (scanned.length > 10_000) throw new Error('Too many text items on this scan');
                 return mergeScanText(normalizeNative(content.native, page, content.rotation), scanned, targetCurrency);
@@ -247,6 +248,15 @@ export async function readPdfStatement(
                         .map(row => Number(/^p(\d+)-/.exec(row.sourceRowId)?.[1])));
                     for (const item of pages) {
                         if (item.status === 'read' && !validPages.has(item.page)) item.status = 'needs-review';
+                        if (
+                            item.status === 'needs-review'
+                            && analysis.statement.reconciled
+                            && tokens[item.page - 1].length > 0
+                            && !hasTransactionLine(tokens[item.page - 1], targetCurrency)
+                            && !analysis.statement.issues.some(issue => issue.page === item.page)
+                        ) {
+                            item.status = 'no-transactions';
+                        }
                     }
                 }
                 return { ...analysis, statementHash, pages, manualStatement };
@@ -367,9 +377,19 @@ export async function readPdfStatement(
                 close,
                 redact: text => details.redact(text),
                 tableHeaders: (number, bounds) => markedHeaderOptions(tableItems(number), bounds, details.redact),
-                mapTable: (area, previous) => markedTableDraft(
-                    tableItems(area.page), area, contents[area.page - 1].rotation, details, previous, contents[area.page - 1].width,
-                ),
+                mapTable: (area, previous) => {
+                    const primary = contents[area.page - 1];
+                    const extraPages = area.allPages
+                        ? contents.flatMap((content, idx) => (
+                            content.excluded || idx === area.page - 1
+                                ? []
+                                : [{ page: idx + 1, items: tableItems(idx + 1), rotation: content.rotation }]
+                        ))
+                        : [];
+                    return markedTableDraft(
+                        tableItems(area.page), area, primary.rotation, details, previous, primary.width, extraPages,
+                    );
+                },
                 async retry(number, rotate, requestSignal, progress) {
                     const pageSignal = AbortSignal.any([requestSignal, lifetime.signal, AbortSignal.timeout(timeoutMs)]);
                     pageSignal.throwIfAborted();

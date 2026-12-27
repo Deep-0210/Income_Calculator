@@ -4,7 +4,7 @@ import { LuEye, LuEyeOff, LuFileUp, LuPlus } from 'react-icons/lu';
 import { DEFAULT_CURRENCY } from '../../Utils/currency';
 import BankEditor from '../BankEditor';
 import { ReadProgress } from './ImportPages';
-import type { StatementReadProgress } from '../Types/StatementImport';
+import { DEFAULT_OCR_LANGUAGE, OCR_LANGUAGES, type OcrLanguage, type StatementReadProgress } from '../Types/StatementImport';
 import { Bank } from '../Types/Type';
 
 interface ImportUploadProps {
@@ -17,9 +17,13 @@ interface ImportUploadProps {
     passwordFeedback?: { message: string; incorrect: boolean };
     protectedPdf: boolean;
     showPassword: boolean;
+    ocrLanguage?: OcrLanguage;
+    ocrRetryHint?: boolean;
     reading: boolean;
     progress: StatementReadProgress | null;
     error: string;
+    canMapManually?: boolean;
+    canMarkPdfTable?: boolean;
     pickerRef: RefObject<HTMLInputElement>;
     passwordRef: RefObject<HTMLInputElement>;
     onBankChange: (bankId: string) => void;
@@ -31,6 +35,9 @@ interface ImportUploadProps {
     onClearDraft: () => void;
     onPasswordChange: (password: string) => void;
     onToggleShowPassword: () => void;
+    onOcrLanguageChange?: (language: OcrLanguage) => void;
+    onOpenColumnMapper?: () => void;
+    onOpenMarkTable?: () => void;
     onSubmit: (event: FormEvent) => void;
     onCancelReading: () => void;
 }
@@ -46,9 +53,13 @@ export default function ImportUpload(props: ImportUploadProps) {
         passwordFeedback,
         protectedPdf,
         showPassword,
+        ocrLanguage = DEFAULT_OCR_LANGUAGE,
+        ocrRetryHint = false,
         reading,
         progress,
         error,
+        canMapManually,
+        canMarkPdfTable,
         pickerRef,
         passwordRef,
         onBankChange,
@@ -60,20 +71,32 @@ export default function ImportUpload(props: ImportUploadProps) {
         onClearDraft,
         onPasswordChange,
         onToggleShowPassword,
+        onOcrLanguageChange,
+        onOpenColumnMapper,
+        onOpenMarkTable,
         onSubmit,
         onCancelReading,
     } = props;
 
     const [showAddBank, setShowAddBank] = useState(false);
     const [dragging, setDragging] = useState(false);
-    const hasSelectedBank = banks.some(bank => bank._id === bankId);
+    const selectedBank = banks.find(bank => bank._id === bankId);
+    const hasSelectedBank = Boolean(selectedBank);
+    const selectedOcrLabel = OCR_LANGUAGES.find(item => item.code === ocrLanguage)?.label ?? ocrLanguage;
+    const showOcrRetryHint = Boolean(ocrRetryHint && error && !reading);
+    const supportsOcr = Boolean(
+        file && (
+            /\.(?:pdf|png|jpe?g|webp)$/i.test(file.name)
+            || ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(file.type)
+        ),
+    );
 
     return (
         <section className="dashboard-panel import-panel import-upload" aria-labelledby="import-upload-heading">
             <div className="import-section-heading">
                 <div>
                     <h2 id="import-upload-heading">Upload a statement</h2>
-                    <p>Use a scanned or text-based statement matching your bank account currency. The PDF and its password stay in your browser.</p>
+                    <p>Use a CSV export or text/scanned PDF matching your bank account currency. Your file and password stay in your browser.</p>
                 </div>
             </div>
 
@@ -148,13 +171,13 @@ export default function ImportUpload(props: ImportUploadProps) {
                     }}
                 >
                     <div className="import-upload-icon"><LuFileUp aria-hidden="true" /></div>
-                    <strong>Choose a PDF bank statement</strong>
-                    <p>Drop a file here or click anywhere to browse. Up to 10 MiB and 100 pages.</p>
+                    <strong>Choose a PDF, CSV, Excel, TXT, OFX/MT940, or image statement</strong>
+                    <p>Drop a file here or click anywhere to browse. Supports PDF (100 pages), CSV/TSV, XLS/XLSX/ODS, TXT, OFX/QFX/QIF/MT940, and PNG/JPEG screenshots.</p>
                     <input
                         ref={pickerRef}
                         id="statement-file"
                         type="file"
-                        accept="application/pdf,.pdf"
+                        accept=".pdf,.csv,.tsv,.txt,.xls,.xlsx,.ods,.ofx,.qfx,.qif,.mt940,.sta,.940,.png,.jpg,.jpeg,.webp,application/pdf,text/csv,text/tab-separated-values,text/plain,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.oasis.opendocument.spreadsheet,application/x-ofx,image/png,image/jpeg,image/webp"
                         hidden
                         disabled={reading}
                         onClick={event => event.stopPropagation()}
@@ -232,9 +255,62 @@ export default function ImportUpload(props: ImportUploadProps) {
                     </div>
                 )}
 
-                <p className="import-privacy">Your PDF and password are processed on this device.</p>
+                {supportsOcr && onOcrLanguageChange && (
+                    <div className="dashboard-field">
+                        <label htmlFor="statement-ocr-language">Scan / OCR language</label>
+                        <span id="statement-ocr-hint" className="import-password-hint">
+                            Used only for scanned PDFs or images. English works offline; other languages download once into browser storage when scanned.
+                        </span>
+                        <select
+                            id="statement-ocr-language"
+                            name="ocrLanguage"
+                            className="dashboard-input"
+                            value={ocrLanguage}
+                            disabled={reading}
+                            data-needs-attention={showOcrRetryHint || undefined}
+                            aria-describedby={showOcrRetryHint ? 'statement-ocr-hint statement-ocr-retry-hint' : 'statement-ocr-hint'}
+                            onChange={event => onOcrLanguageChange(event.target.value as OcrLanguage)}
+                        >
+                            {OCR_LANGUAGES.map(language => (
+                                <option key={language.code} value={language.code}>
+                                    {language.label}
+                                </option>
+                            ))}
+                        </select>
+                        {showOcrRetryHint && (
+                            <p id="statement-ocr-retry-hint" className="import-ocr-retry-hint">
+                                Scanned text could not be read clearly with {selectedOcrLabel}. If this statement is in another language, choose it above and click Read statement again.
+                            </p>
+                        )}
+                    </div>
+                )}
+
+                <p className="import-privacy">Your statement file and password are processed on this device.</p>
 
                 {error && <p role="alert" className="import-warning">{error}</p>}
+
+                {error && (canMapManually || canMarkPdfTable) && !reading && (
+                    <div className="import-recovery-bar">
+                        <div className="import-recovery-text">
+                            <strong>Unfamiliar statement format?</strong>
+                            <span>
+                                Map columns manually or outline the table once for {selectedBank?.name ?? 'this bank'}.
+                            </span>
+                        </div>
+                        <div className="import-actions">
+                            {canMapManually && onOpenColumnMapper && (
+                                <button type="button" className="dashboard-secondary" onClick={onOpenColumnMapper}>
+                                    Map columns manually
+                                </button>
+                            )}
+                            {canMarkPdfTable && onOpenMarkTable && (
+                                <button type="button" className="dashboard-secondary" onClick={onOpenMarkTable}>
+                                    Select table on PDF
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {reading && <ReadProgress progress={progress} />}
 

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import App from './App';
+import App from '../src/App';
 
 const emptyAmounts = { DebitData: [], CreditData: [], UserAllDAta: [], length: 0, userTotalDebit: [], userTotalCredit: [] };
 

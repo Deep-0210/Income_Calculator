@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import type { ParsedStatement, RecoveredRow, StatementPage } from '../Components/Types/StatementImport';
-import { combineRecoveredRows, reconcileReviewedRows, replaceMappedPages } from './StatementReview';
+import type { ParsedStatement, RecoveredRow, StatementPage } from '../../src/Components/Types/StatementImport';
+import { combineRecoveredRows, reconcileReviewedRows, replaceMappedPages } from '../../src/Service/StatementReview';
 
 const first = { sourceRowId: 'p1-r1', amountDate: '2026-12-01', description: 'Deposit', amountType: 'Credit', amount: 100 } as const;
 const third = { sourceRowId: 'p3-r1', amountDate: '2026-12-03', description: 'Fee', amountType: 'Debit', amount: 10 } as const;

@@ -2,8 +2,8 @@ import { ParsedStatement, StatementRow } from '../../Components/Types/StatementI
 import { CurrencyCode, DEFAULT_CURRENCY, fromMinorUnits } from '../../Utils/currency';
 import { reconcileReviewedRows, rowPage } from '../StatementReview';
 import { dateOrderEvidence, looksLikeDate, parseDate } from './GenericStatementDates';
-import { columnAnchor, ColumnMapping, GenericStatementDraft, hasLayoutHeaderOnPage, readLayoutRows } from './GenericStatementLayout';
-import { currencyMarkerMatches, display, lineText, money, parseMoneyParts } from './StatementText';
+import { columnAnchor, ColumnMapping, GenericStatementDraft, hasLayoutHeaderOnPage, LayoutColumn, readLayoutRows } from './GenericStatementLayout';
+import { currencyMarkerMatches, display, Line, lineText, money, parseMoneyParts } from './StatementText';
 import { scanValueNeedsReview } from './ScanLayout';
 
 const blank = (value: string) => !value || /^[-–—]+$/u.test(value) || /^0+(?:[.,]0+)?$/.test(value);
@@ -31,16 +31,79 @@ const summaryLabels = {
     declaredCreditPaise: /^(?:total (?:credits?|deposits?|money in)|summe haben|total des credits)\b[\s:=]*/i,
 };
 
+const summaryTableHeaders = {
+    openingBalancePaise: /^(?:opening|starting|previous)\s+bal(?:ance)?$|^(?:anfangssaldo|saldo\s+inicial|solde\s+initial)$/i,
+    closingBalancePaise: /^(?:closing|ending|new)\s+bal(?:ance)?$|^(?:closing\s+bal|ending\s+bal|endsaldo|saldo\s+final|solde\s+final)$/i,
+    declaredDebitPaise: /^(?:total\s+)?(?:debits?|withdrawals?|money\s+out|outflows?)$|^(?:summe\s+soll|soll|total\s+des\s+debits)$/i,
+    declaredCreditPaise: /^(?:total\s+)?(?:credits?|deposits?|money\s+in|inflows?)$|^(?:summe\s+haben|haben|total\s+des\s+credits)$/i,
+};
+
+function groupSummaryColumns(line: Line): LayoutColumn[] {
+    const columns: LayoutColumn[] = [];
+    for (const item of line.items) {
+        const label = display(item.text);
+        if (!label) continue;
+        const right = item.x + item.width;
+        const previous = columns.at(-1);
+        if (previous && item.x - previous.right <= 10) {
+            previous.label = `${previous.label} ${label}`;
+            previous.right = Math.max(previous.right, right);
+        } else {
+            columns.push({ label, x: item.x, right });
+        }
+    }
+    return columns;
+}
+
+function nearestSummaryAmount(header: LayoutColumn, valueLine: Line, currency: CurrencyCode) {
+    const center = (header.x + header.right) / 2;
+    let bestText: string | undefined;
+    let bestDistance = 85;
+    for (const item of valueLine.items) {
+        const text = display(item.text);
+        if (!text) continue;
+        const distance = Math.abs(item.x + item.width / 2 - center);
+        if (distance < bestDistance && money(text, 'balance', currency) !== undefined) {
+            bestDistance = distance;
+            bestText = text;
+        }
+    }
+    return bestText === undefined ? undefined : money(bestText, 'balance', currency);
+}
+
 function printedTotals(draft: GenericStatementDraft, currency: CurrencyCode) {
     if (draft.markedPage !== undefined) return {};
     const lines = draft.pages.flatMap(page => page.map(line => lineText(line).normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
-    return Object.fromEntries(Object.entries(summaryLabels).flatMap(([key, label]) => {
+    const totals: Partial<Record<keyof typeof summaryLabels, number>> = Object.fromEntries(Object.entries(summaryLabels).flatMap(([key, label]) => {
         const amounts = new Set(lines.filter(line => label.test(line)).flatMap(line => {
             const amount = money(line.replace(label, ''), 'balance', currency);
             return amount === undefined ? [] : [amount];
         }));
-        return amounts.size === 1 ? [[key, amounts.values().next().value]] : [];
+        return amounts.size === 1 ? [[key, amounts.values().next().value!]] : [];
     }));
+
+    // Support 2-line horizontal summary grids (e.g. "Opening Balance | Debits | Credits | Closing Bal" with values underneath).
+    for (const page of draft.pages) {
+        for (let i = 0; i + 1 < page.length; i++) {
+            const columns = groupSummaryColumns(page[i]);
+            if (columns.length < 2) continue;
+            const valueLine = page[i + 1];
+            if (valueLine.items.some(item => looksLikeDate(display(item.text)))) continue;
+            const matched = columns.map(column => ({
+                column,
+                key: (Object.keys(summaryTableHeaders) as (keyof typeof summaryTableHeaders)[])
+                    .find(key => summaryTableHeaders[key].test(column.label.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))),
+            }));
+            const hitCount = matched.filter(entry => entry.key !== undefined).length;
+            const hasBalanceHeader = matched.some(entry => entry.key === 'openingBalancePaise' || entry.key === 'closingBalancePaise');
+            if (hitCount < 2 || (!hasBalanceHeader && hitCount < 3)) continue;
+            for (const entry of matched) {
+                if (!entry.key) continue;
+                totals[entry.key] ??= nearestSummaryAmount(entry.column, valueLine, currency);
+            }
+        }
+    }
+    return totals;
 }
 
 export function mappingError(mapping: ColumnMapping) {
@@ -55,16 +118,31 @@ export function mappingError(mapping: ColumnMapping) {
     return '';
 }
 
-function transactionValue(cells: string[], mapping: ColumnMapping, currency: CurrencyCode) {
+interface ColumnSigns {
+    debitHasPositive: boolean;
+    creditHasPositive: boolean;
+}
+
+function transactionValue(cells: string[], mapping: ColumnMapping, currency: CurrencyCode, columnSigns?: ColumnSigns) {
     const value = (column?: number) => column === undefined ? '' : cells[column] ?? '';
     if (mapping.mode === 'separate') {
         const debit = value(mapping.debit);
         const credit = value(mapping.credit);
         if (blank(debit) === blank(credit)) return;
-        const amountType = blank(debit) ? 'Credit' : 'Debit';
-        const minor = money(amountType === 'Credit' ? credit : debit, amountType, currency);
-        if (minor && minor > 0) return { minor, amountType } as const;
-        return;
+        const inCredit = blank(debit);
+        const rawText = inCredit ? credit : debit;
+        const marker = parseMoneyParts(rawText)?.direction;
+        if (marker && marker !== (inCredit ? 'Credit' : 'Debit')) return;
+        const rawMinor = money(rawText, 'balance', currency);
+        if (!rawMinor) return;
+        if (rawMinor < 0) {
+            const hasPositiveInSameCol = inCredit ? columnSigns?.creditHasPositive : columnSigns?.debitHasPositive;
+            // A negative entry inside an otherwise-positive Debit or Credit column is a reversal of direction.
+            const reversed = Boolean(hasPositiveInSameCol);
+            const amountType: StatementRow['amountType'] = reversed ? (inCredit ? 'Debit' : 'Credit') : (inCredit ? 'Credit' : 'Debit');
+            return { minor: Math.abs(rawMinor), amountType, reversed } as const;
+        }
+        return { minor: rawMinor, amountType: (inCredit ? 'Credit' : 'Debit') as StatementRow['amountType'], reversed: false } as const;
     }
     const amount = value(mapping.amount);
     const minor = money(amount, 'balance', currency);
@@ -73,7 +151,7 @@ function transactionValue(cells: string[], mapping: ColumnMapping, currency: Cur
         ? directionOf(value(mapping.direction)) : minor < 0 ? 'Debit' : 'Credit';
     const indicator = parseMoneyParts(amount)?.direction;
     if (!amountType || (indicator && indicator !== amountType)) return;
-    return { minor: Math.abs(minor), amountType };
+    return { minor: Math.abs(minor), amountType, reversed: false } as const;
 }
 
 export function parseGenericStatement(
@@ -106,21 +184,52 @@ export function parseGenericStatement(
     const currencyColumns = [...amountColumns, mapping.balance].filter((value): value is number => value !== undefined);
     const hasDate = new Set<number>();
     let lastRow: (typeof result.rows)[number] | undefined;
-    let lastPage = 0;
+    const columnSigns: ColumnSigns | undefined = mapping.mode === 'separate' ? {
+        debitHasPositive: mapping.debit !== undefined && tableRows.some(row => {
+            if (!looksLikeDate(row.cells[mapping.date!])) return false;
+            const amount = money(row.cells[mapping.debit!], 'balance', targetCurrency);
+            return amount !== undefined && amount > 0;
+        }),
+        creditHasPositive: mapping.credit !== undefined && tableRows.some(row => {
+            if (!looksLikeDate(row.cells[mapping.date!])) return false;
+            const amount = money(row.cells[mapping.credit!], 'balance', targetCurrency);
+            return amount !== undefined && amount > 0;
+        }),
+    } : undefined;
+    let reversalShiftMinor = 0;
+    let debitMinorTotal = 0;
+    let creditMinorTotal = 0;
+    let expectingSummaryValues = false;
+
     for (const row of tableRows) {
         const cell = (column?: number) => column === undefined ? '' : row.cells[column] ?? '';
-        if (row.page !== lastPage) lastRow = undefined;
-        lastPage = row.page;
         const statedDate = cell(mapping.date);
         const phantomSummary = /^(?:opening balance|closing balance|balance (?:brought|carried) forward|brought forward|carried forward|balance [bc]\/f)$/i;
         if (!looksLikeDate(statedDate)) {
+            if (expectingSummaryValues) {
+                expectingSummaryValues = false;
+                if (row.items.length > 0 && row.items.every(item => money(display(item.text), 'balance', targetCurrency) !== undefined || /^[\d.,+\-₹$€£¥]+$/.test(display(item.text)))) {
+                    lastRow = undefined;
+                    continue;
+                }
+            }
+            const summaryCols = groupSummaryColumns({ y: 0, items: row.items });
+            const summaryHits = summaryCols.filter(col => (Object.values(summaryTableHeaders) as RegExp[])
+                .some(pattern => pattern.test(col.label.normalize('NFD').replace(/[\u0300-\u036f]/g, '')))).length;
+            if (summaryHits >= 2) {
+                expectingSummaryValues = true;
+                lastRow = undefined;
+                continue;
+            }
             const label = row.cells.filter(Boolean).join(' ');
-            if (Object.values(summaryLabels).some(pattern => pattern.test(label.normalize('NFD').replace(/[\u0300-\u036f]/g, '')))
-                || /^(?:page\s+\d|account statement|statement (?:summary|period|date|details)|totals?\b|balance\s+(?:brought|carried)|brought forward|carried forward|end of statement|\*+)/i.test(label)) {
+            const normalizedLabel = label.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+            if (Object.values(summaryLabels).some(pattern => pattern.test(normalizedLabel))
+                || /^(?:page\s+\d|account statement|statement\s+(?:of\s+account|summary|period|date|details)|from\s*[:=-]\s*\d|totals?\b|balance\s+(?:brought|carried)|brought forward|carried forward|continued\b|terms and conditions|generated\s+on|this is a computer generated|registered office|end of statement|\*+)/i.test(normalizedLabel)
+                || /@|https?:|www\.|toll\s*free/i.test(normalizedLabel)) {
                 lastRow = undefined;
                 continue;
             } else if (lastRow && mapping.description !== undefined && cell(mapping.description) && row.cells.every((value, index) => !value || index === mapping.description)) {
-                lastRow.description += ` ${draft.redact(cell(mapping.description))}`;
+                lastRow.description = display(`${lastRow.description} ${draft.redact(cell(mapping.description))}`);
             }
             const hasAmount = amountColumns.some(index => money(cell(index), 'balance', targetCurrency));
             if (hasAmount && (statedDate || row.cells.some(looksLikeDate) || (cell(mapping.description) && cell(mapping.balance)))) {
@@ -140,7 +249,7 @@ export function parseGenericStatement(
             }
         }
         const amountDate = parseDate(statedDate, mapping.dateOrder!);
-        const value = transactionValue(row.cells, mapping, targetCurrency);
+        const value = transactionValue(row.cells, mapping, targetCurrency, columnSigns);
         const running = money(cell(mapping.balance), 'balance', targetCurrency);
         const dateToken = columnAnchor(row.cellItems[mapping.date!] ?? []) ?? row.items.find(item => display(item.text) === statedDate);
         const sourceRowId = row.sourceRowId ?? dateToken?.locator ?? `p${row.page}-r${row.line}`;
@@ -158,6 +267,11 @@ export function parseGenericStatement(
         if (scanValueNeedsReview(row.items, targetCurrency)) {
             result.issues.push({ page: row.page, sourceRowId, blocksRow: true, message: 'Check the scanned date and amounts against the source page, then save the row.' });
         }
+        if (value) {
+            if (value.reversed) reversalShiftMinor += value.minor;
+            if (value.amountType === 'Debit') debitMinorTotal += value.minor;
+            else creditMinorTotal += value.minor;
+        }
         const transaction: StatementRow = {
             sourceRowId,
             amountDate,
@@ -171,8 +285,15 @@ export function parseGenericStatement(
         lastRow = transaction;
     }
     if (!result.rows.some(row => row.amount > 0 && row.amountDate)) throw new Error('No valid transactions matched these columns. Check the date and amount columns against the examples.');
+    if (reversalShiftMinor > 0 && result.declaredDebitPaise !== undefined && result.declaredDebitPaise + reversalShiftMinor === debitMinorTotal
+        && (result.declaredCreditPaise === undefined || result.declaredCreditPaise + reversalShiftMinor === creditMinorTotal)) {
+        result.declaredDebitPaise += reversalShiftMinor;
+        if (result.declaredCreditPaise !== undefined) result.declaredCreditPaise += reversalShiftMinor;
+    }
+    const hasMarkedRows = Boolean(draft.layouts[layoutIndex]?.markedRows?.length);
     for (const [index, lines] of draft.pages.entries()) {
         if (draft.markedPage !== undefined && draft.markedPage !== index + 1) continue;
+        if (hasMarkedRows) continue;
         if (!lines.length || (!hasDate.has(index + 1) && lines.some(line => line.items.some(item => looksLikeDate(item.text)) && line.items.some(item => money(item.text, 'balance', targetCurrency) !== undefined)))) {
             result.issues.push({ page: index + 1, pageReview: true, message: 'Check this page for missing transactions.' });
         }
@@ -277,17 +398,21 @@ export function inferBalancedMapping(draft: GenericStatementDraft, currency: Cur
 
         const populated = indices.filter(index => index !== date && rows.some(row => row.cells[index]));
         const numeric = populated.filter(index => rows.every(row => blank(row.cells[index]) || money(row.cells[index], 'balance', currency) !== undefined));
-        if (numeric.length < 2 || numeric.length > 3) continue;
+        if (numeric.length < 1 || numeric.length > 3) continue;
         const text = populated.filter(index => !numeric.includes(index));
         const direction = text.find(index => rows.every(row => directionOf(row.cells[index])));
         const descriptions = text.filter(index => index !== direction);
-        if (descriptions.length > 1 || (direction !== undefined && numeric.length !== 2)) continue;
+        if (descriptions.length > 1 || (direction !== undefined && numeric.length > 2)) continue;
         const [description] = descriptions;
         if (description !== undefined && !rows.some(row => /\p{L}/u.test(row.cells[description]) && !parseMoneyParts(row.cells[description]))) continue;
 
-        for (const balance of numeric) {
-            if (!rows.every(row => money(row.cells[balance], 'balance', currency) !== undefined)) continue;
-            const [first, second] = numeric.filter(index => index !== balance);
+        const candidates: Array<{ balance?: number; rest: number[] }> = numeric.length === 1
+            ? [{ balance: undefined, rest: [numeric[0]] }]
+            : numeric.map(balance => ({ balance, rest: numeric.filter(index => index !== balance) }));
+
+        for (const { balance, rest } of candidates) {
+            if (balance !== undefined && !rows.every(row => money(row.cells[balance], 'balance', currency) !== undefined)) continue;
+            const [first, second] = rest;
             const fields = { date, dateOrder, description, balance } as const;
             const mappings: ColumnMapping[] = second === undefined
                 ? [{ ...fields, mode: direction === undefined ? 'signed' : 'typed', amount: first, direction }]
@@ -297,7 +422,10 @@ export function inferBalancedMapping(draft: GenericStatementDraft, currency: Cur
                 // For a plain single amount column, require independent signs or debit/credit markers.
                 if (mapping.mode === 'signed' && !rows.every(row => parseMoneyParts(row.cells[first])?.direction)) continue;
                 const statement = parseGenericStatement(draft, layoutIndex, mapping, currency);
-                if (statement.rows.length !== sourceCount || !statement.reconciled) continue;
+                const verifiedOk = balance !== undefined
+                    ? statement.reconciled
+                    : statement.reconciled || !statement.issues.some(issue => !issue.reconciliationUnavailable);
+                if (statement.rows.length !== sourceCount || !verifiedOk) continue;
                 const signature = JSON.stringify([statement.rows, statement.evidence]);
                 if (verified && verified.signature !== signature) return;
                 verified ??= { layoutIndex, mapping, statement, signature };

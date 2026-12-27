@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { LuPencil, LuRotateCcw, LuSearch, LuSparkles } from 'react-icons/lu';
 import { formatMoney, formatSignedMoney, fromMinorUnits, toMinorUnits } from '../Utils/currency';
 import { errorMessage } from '../Service/Service';
-import { maxRows, previewRows } from '../Service/StatementImport';
+import { previewRows } from '../Service/StatementImport';
 import { suggestDescription, extractCounterpartyKey, adaptDescriptionDirection, type DescriptionSuggestion } from '../Service/StatementParsers/DescriptionSuggestion';
 import { reconcileReviewedRows } from '../Service/StatementReview';
 import { RowEditOptions, RowEditorDialog } from './StatementImport/ImportRowDialogs';
@@ -47,6 +47,7 @@ export default function StatementImportReview({ statement, envelope, bankName, r
     const [inlineEdit, setInlineEdit] = useState<{ sourceRowId: string; value: string; applyToSimilar: boolean } | null>(null);
     const [editing, setEditing] = useState<StatementRow>();
     const [acknowledged, setAcknowledged] = useState<StatementRow[]>();
+    const [verifying, setVerifying] = useState(false);
     const [error, setError] = useState('');
     const [retry, setRetry] = useState(0);
     const [filter, setFilter] = useState<TransactionFilter>('all');
@@ -54,39 +55,70 @@ export default function StatementImportReview({ statement, envelope, bankName, r
     const [page, setPage] = useState(0);
     const [pageSize, setPageSize] = useState<number | 'all'>(defaultPageSize);
     const heading = useRef<HTMLHeadingElement>(null);
+    const finalCheckRef = useRef<AbortController>();
     const { currency } = envelope;
     const rows = useMemo(() => edits.size ? statement.rows.map(row => edits.get(row.sourceRowId) ?? row) : statement.rows, [statement.rows, edits]);
+    const latestRowsRef = useRef(rows);
+    latestRowsRef.current = rows;
 
     useEffect(() => { heading.current?.focus(); }, []);
+
+    useEffect(() => {
+        return () => finalCheckRef.current?.abort();
+    }, []);
 
     useEffect(() => {
         const controller = new AbortController();
         setPreview(undefined);
         setError('');
-        if (rows.length > maxRows) return;
-        const delayMs = edits.size > 0 || retry > 0 ? 150 : 0;
-        const timer = window.setTimeout(() => {
-            previewRows(envelope, rows, controller.signal)
-                .then(results => {
-                    if (!controller.signal.aborted) setPreview({ refresh, input: rows, rows: results });
-                })
-                .catch(cause => {
-                    if (!controller.signal.aborted) {
-                        const message = cause instanceof Error && cause.message.startsWith('This selection is too large')
-                            ? 'This PDF has too much transaction data for one import.'
-                            : errorMessage(cause);
-                        setError(message);
-                    }
-                });
-        }, delayMs);
+        const snapshot = latestRowsRef.current;
+        if (!snapshot.length) return;
+        previewRows(envelope, snapshot, controller.signal)
+            .then(results => {
+                if (!controller.signal.aborted) setPreview({ refresh, input: snapshot, rows: results });
+            })
+            .catch(cause => {
+                if (!controller.signal.aborted) {
+                    const message = cause instanceof Error && cause.message.startsWith('This selection is too large')
+                        ? 'This PDF has too much transaction data for one import.'
+                        : errorMessage(cause);
+                    setError(message);
+                }
+            });
         return () => {
-            window.clearTimeout(timer);
             controller.abort();
         };
-    }, [envelope, rows, refresh, retry, edits.size]);
+    }, [envelope, statement.rows, refresh, retry]);
 
-    const checked = preview?.refresh === refresh && preview.input === rows ? preview.rows : undefined;
-    const byId = useMemo(() => new Map(checked?.map(row => [row.sourceRowId, row.status])), [checked]);
+    const checked = preview?.refresh === refresh ? preview.rows : undefined;
+    const checkedInputById = useMemo(
+        () => new Map(preview?.refresh === refresh ? preview.input.map(row => [row.sourceRowId, row]) : []),
+        [preview, refresh],
+    );
+    const checkedStatusById = useMemo(() => new Map(checked?.map(row => [row.sourceRowId, row.status])), [checked]);
+    const byId = useMemo(() => {
+        const map = new Map<string, PreviewRow['status']>();
+        if (!checked) return map;
+        for (const row of rows) {
+            const initialStatus = checkedStatusById.get(row.sourceRowId);
+            if (!initialStatus) continue;
+            if (initialStatus === 'already_imported') {
+                map.set(row.sourceRowId, 'already_imported');
+                continue;
+            }
+            const checkedRow = checkedInputById.get(row.sourceRowId);
+            // Keep locally edited rows responsive in browser state; final duplicate verification runs once before save.
+            map.set(row.sourceRowId, checkedRow && !sameValues(row, checkedRow) ? 'ready' : initialStatus);
+        }
+        return map;
+    }, [checked, checkedInputById, checkedStatusById, rows]);
+    const needsFinalCheck = useMemo(
+        () => Boolean(checked) && rows.some(row => {
+            const checkedRow = checkedInputById.get(row.sourceRowId);
+            return !checkedRow || !sameValues(row, checkedRow);
+        }),
+        [checked, checkedInputById, rows],
+    );
     const originalById = useMemo(() => new Map(statement.rows.map(row => [row.sourceRowId, row])), [statement.rows]);
     const counterpartyKeys = useMemo(() => {
         const map = new Map<string, string>();
@@ -151,14 +183,15 @@ export default function StatementImportReview({ statement, envelope, bankName, r
     }, [0, 0]);
     const amount = (minor: number) => formatMoney(fromMinorUnits(minor, currency), currency, false);
     const net = deposits - withdrawals;
-    const checking = !checked && !error && rows.length <= maxRows;
+    const checking = !checked && !error && rows.length > 0;
     const balanceIssue = useMemo(() => {
         if (!rows.some((row, index) => row.amount !== statement.rows[index].amount || row.amountType !== statement.rows[index].amountType)) return;
         // Balances are printed in the original statement order even if a transaction date is edited.
         const movements = rows.map((row, index) => ({ ...row, amountDate: statement.rows[index].amountDate }));
         return reconcileReviewedRows(statement, movements, []).issues.find(issue => issue.reconciliation && !issue.reconciliationUnavailable);
     }, [rows, statement]);
-    const canImport = complete && ready.length > 0 && !locked && !editing && !inlineEdit && !error && (!balanceIssue || acknowledged === rows);
+    const actionsLocked = locked || verifying;
+    const canImport = complete && ready.length > 0 && !actionsLocked && !editing && !inlineEdit && !error && (!balanceIssue || acknowledged === rows);
 
     function applyDescriptionUpdate(sourceRowId: string, updatedRow: StatementRow, applyToSimilar: boolean) {
         const similar = applyToSimilar ? similarEditableRows(sourceRowId) : [];
@@ -224,7 +257,7 @@ export default function StatementImportReview({ statement, envelope, bankName, r
         applyDescriptionUpdate(row.sourceRowId, row, applySimilar);
     }
 
-    function openInlineRename(row: StatementRow, initialValue: string) {
+    function openInlineEdit(row: StatementRow, initialValue: string) {
         if (locked) return;
         const status = byId.get(row.sourceRowId);
         if (!status || status === 'already_imported') return;
@@ -332,6 +365,40 @@ export default function StatementImportReview({ statement, envelope, bankName, r
         setAcknowledged(undefined);
     }
 
+    async function handleConfirm() {
+        if (!canImport) return;
+        if (!needsFinalCheck) {
+            onConfirm(ready);
+            return;
+        }
+        finalCheckRef.current?.abort();
+        const controller = new AbortController();
+        finalCheckRef.current = controller;
+        setVerifying(true);
+        setError('');
+        const snapshot = rows;
+        try {
+            const results = await previewRows(envelope, snapshot, controller.signal);
+            if (controller.signal.aborted) return;
+            setPreview({ refresh, input: snapshot, rows: results });
+            const latestById = new Map(results.map(item => [item.sourceRowId, item.status]));
+            const latestReady = snapshot.filter(row => latestById.get(row.sourceRowId) === 'ready');
+            const latestImported = snapshot.filter(row => latestById.get(row.sourceRowId) === 'already_imported').length;
+            if (latestReady.length + latestImported === snapshot.length && latestReady.length > 0) {
+                onConfirm(latestReady);
+            }
+        } catch (cause) {
+            if (!controller.signal.aborted) {
+                const message = cause instanceof Error && cause.message.startsWith('This selection is too large')
+                    ? 'This PDF has too much transaction data for one import.'
+                    : errorMessage(cause);
+                setError(message);
+            }
+        } finally {
+            if (!controller.signal.aborted) setVerifying(false);
+        }
+    }
+
     return (
         <section className="dashboard-panel import-panel" aria-labelledby="import-review-heading">
             <div className="import-section-heading">
@@ -341,15 +408,15 @@ export default function StatementImportReview({ statement, envelope, bankName, r
                 </div>
             </div>
 
-            {statement.rows.length > maxRows && <p className="import-warning" role="alert">This statement exceeds the 1,000-transaction limit. Download a statement for a shorter date range.</p>}
             {checking && <p role="status">Checking for duplicates…</p>}
+            {verifying && <p role="status">Verifying edited transactions…</p>}
             {error && (
                 <div className="import-warning" role="alert">
                     {error}{' '}
-                    <button type="button" className="dashboard-text-action" disabled={locked} onClick={() => setRetry(value => value + 1)}>Retry check</button>
+                    <button type="button" className="dashboard-text-action" disabled={actionsLocked} onClick={() => setRetry(value => value + 1)}>Retry check</button>
                 </div>
             )}
-            {checked && !complete && (
+            {checked && (!complete || (!needsFinalCheck && ready.length + alreadyImported !== rows.length)) && (
                 <p className="import-warning" role="alert">
                     {checked.some(row => row.status === 'possible_duplicate')
                         ? 'Some transactions may already exist. This statement could not be imported safely.'
@@ -473,7 +540,7 @@ export default function StatementImportReview({ statement, envelope, bankName, r
                                                 <input
                                                     type="text"
                                                     className="dashboard-input import-inline-input"
-                                                    aria-label={`Rename description on ${row.amountDate}`}
+                                                    aria-label={`Edit description on ${row.amountDate}`}
                                                     maxLength={500}
                                                     autoFocus
                                                     value={inlineEdit.value}
@@ -518,7 +585,7 @@ export default function StatementImportReview({ statement, envelope, bankName, r
                                                         className="import-description-text"
                                                         onDoubleClick={() => {
                                                             if (status && status !== 'already_imported') {
-                                                                openInlineRename(row, showSuggestion && suggestion ? suggestion.suggested : row.description);
+                                                                openInlineEdit(row, showSuggestion && suggestion ? suggestion.suggested : row.description);
                                                             }
                                                         }}
                                                     >
@@ -527,12 +594,12 @@ export default function StatementImportReview({ statement, envelope, bankName, r
                                                     {status !== 'already_imported' && status && (
                                                         <button
                                                             type="button"
-                                                            className="dashboard-text-action import-rename-trigger"
+                                                            className="dashboard-text-action import-edit-trigger"
                                                             disabled={locked}
-                                                            aria-label={`Rename ${row.description || 'transaction'} on ${row.amountDate}`}
-                                                            onClick={() => openInlineRename(row, row.description)}
+                                                            aria-label={`Edit description for ${row.description || 'transaction'} on ${row.amountDate}`}
+                                                            onClick={() => openInlineEdit(row, row.description)}
                                                         >
-                                                            Rename
+                                                            Edit
                                                         </button>
                                                     )}
                                                 </div>
@@ -563,7 +630,7 @@ export default function StatementImportReview({ statement, envelope, bankName, r
                                                             </button>
                                                             <button type="button" className="dashboard-text-action import-suggestion-customize" disabled={locked || !status}
                                                                 aria-label={`Customize suggested description "${suggestion.suggested}" on ${row.amountDate}`}
-                                                                onClick={() => openInlineRename(row, suggestion.suggested)}>
+                                                                onClick={() => openInlineEdit(row, suggestion.suggested)}>
                                                                 Customize
                                                             </button>
                                                             <button type="button" className="dashboard-text-action import-suggestion-dismiss" disabled={locked}
@@ -646,11 +713,11 @@ export default function StatementImportReview({ statement, envelope, bankName, r
                 </div>
             )}
             <div className="import-actions">
-                <button type="button" className="dashboard-secondary" disabled={locked} onClick={onBack}>Back to upload</button>
+                <button type="button" className="dashboard-secondary" disabled={actionsLocked} onClick={onBack}>Back to upload</button>
                 {complete && ready.length > 0 && (
                     <button type="button" className="dashboard-primary" disabled={!canImport}
-                        onClick={() => { if (canImport) onConfirm(ready); }}>
-                        Import {ready.length} {ready.length === 1 ? 'transaction' : 'transactions'}
+                        onClick={() => { void handleConfirm(); }}>
+                        {verifying ? 'Verifying…' : `Import ${ready.length} ${ready.length === 1 ? 'transaction' : 'transactions'}`}
                     </button>
                 )}
             </div>

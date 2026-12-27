@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import type { PositionedText, SavedBankMapping } from '../../Components/Types/StatementImport';
-import { inspectGenericStatement } from './GenericStatementLayout';
-import { buildSavedMappingPayload, describeSavedMapping, matchSavedMappings } from './SavedMapping';
+import type { PositionedText, SavedBankMapping } from '../../../src/Components/Types/StatementImport';
+import { inspectGenericStatement } from '../../../src/Service/StatementParsers/GenericStatementLayout';
+import { buildSavedMappingPayload, describeSavedMapping, matchSavedMappings } from '../../../src/Service/StatementParsers/SavedMapping';
 
 const starts = [25, 120, 220, 340, 430];
 

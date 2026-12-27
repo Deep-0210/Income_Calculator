@@ -295,7 +295,7 @@
     overflow-wrap: anywhere;
 }
 
-.import-rename-trigger {
+.import-edit-trigger {
     font-size: 0.8rem;
     font-weight: 500;
     color: var(--app-muted);
@@ -306,13 +306,13 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-    .import-rename-trigger { opacity: 0.55; }
-    .import-preview-table tbody tr:hover .import-rename-trigger,
-    .import-preview-table tbody tr:focus-within .import-rename-trigger { opacity: 1; }
+    .import-edit-trigger { opacity: 0.55; }
+    .import-preview-table tbody tr:hover .import-edit-trigger,
+    .import-preview-table tbody tr:focus-within .import-edit-trigger { opacity: 1; }
 }
 
-.import-rename-trigger:hover,
-.import-rename-trigger:focus-visible {
+.import-edit-trigger:hover,
+.import-edit-trigger:focus-visible {
     opacity: 1;
     color: var(--app-accent);
 }
@@ -486,11 +486,12 @@
 .import-preview-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; text-align: start; }
 .import-preview-table th,
 .import-preview-table td { padding: 10px 14px; text-align: start; }
-.import-preview-table th { background: var(--app-background); color: var(--app-muted); font-weight: 650; }
+.import-preview-table th { background: var(--app-background); color: var(--app-muted); font-weight: 650; white-space: nowrap; }
 .import-preview-table tbody tr { border-top: 1px solid var(--app-divider); }
 .import-preview-table tbody tr:hover { background: var(--app-hover); }
 .import-preview-date,
-.import-preview-money { white-space: nowrap; }
+.import-preview-money,
+.import-preview-status { white-space: nowrap; overflow-wrap: normal; }
 .import-preview-table .import-preview-money { text-align: end; font-weight: 700; }
 .import-preview-table .import-preview-actions { text-align: end; white-space: nowrap; }
 .import-preview-action-group {
@@ -607,6 +608,16 @@
 
 .import-password { grid-template-columns: minmax(0, 1fr) auto; }
 .import-password-hint { margin: 0; color: var(--app-muted); font-size: 0.875rem; }
+.import-ocr-retry-hint {
+    margin: 2px 0 0;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--app-accent) 40%, var(--app-divider));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--app-accent) 9%, transparent);
+    color: var(--app-text);
+    font-size: 0.85rem;
+}
+.dashboard-input[data-needs-attention='true'] { border-color: var(--app-accent); }
 .import-password .dashboard-input[aria-invalid='true']:focus { box-shadow: 0 0 0 3px var(--app-error-ring); }
 .import-edit-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .import-edit-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -641,19 +652,31 @@
 .import-status {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     width: fit-content;
     gap: 5px;
-    padding: 3px 8px;
+    padding: 4px 10px;
     border: 1px solid var(--app-divider);
-    border-radius: 8px;
+    border-radius: 999px;
     color: var(--app-muted);
-    font-size: 0.82rem;
+    font-size: 0.78rem;
     font-weight: 650;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow-wrap: normal;
 }
 
-.import-status[data-status='ready'] { color: var(--dashboard-income); }
+.import-status[data-status='ready'] {
+    border-color: color-mix(in srgb, var(--dashboard-income) 32%, var(--app-divider));
+    background: color-mix(in srgb, var(--dashboard-income) 11%, transparent);
+    color: var(--dashboard-income);
+}
 .import-status[data-status='invalid'],
-.import-status[data-status='possible_duplicate'] { color: var(--dashboard-expense); }
+.import-status[data-status='possible_duplicate'] {
+    border-color: color-mix(in srgb, var(--dashboard-expense) 36%, var(--app-divider));
+    background: color-mix(in srgb, var(--dashboard-expense) 11%, transparent);
+    color: var(--dashboard-expense);
+}
 
 .import-check {
     display: flex;
@@ -729,7 +752,12 @@
     max-height: calc(100dvh - 24px);
     overflow: auto;
 }
-.import-dialog::backdrop { backdrop-filter: blur(4px); }
+.import-dialog:modal { overscroll-behavior: contain; }
+.import-dialog::backdrop {
+    backdrop-filter: blur(4px);
+    overflow: hidden;
+    overscroll-behavior: contain;
+}
 .import-dialog textarea { min-height: 84px; padding-block: 8px; }
 .import-dialog .dashboard-delete-actions { flex-wrap: wrap; justify-content: flex-end; }
 .import-totals { display: grid; gap: 8px; }
@@ -896,4 +924,195 @@
     background: var(--app-surface);
     color: var(--app-text);
     font-size: 0.875rem;
+}
+
+.import-recovery-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--app-divider);
+    border-radius: 12px;
+    background: var(--app-surface);
+}
+
+.import-recovery-text {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.import-recovery-text span {
+    color: var(--app-muted);
+    font-size: 0.85rem;
+}
+
+.import-mapper {
+    width: min(100%, 960px);
+    margin-inline: auto;
+}
+
+.import-mapper-layout-field {
+    max-width: 680px;
+}
+
+.import-mapper-table-wrap {
+    overflow: auto;
+    max-inline-size: 100%;
+    max-block-size: 320px;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-surface);
+    container-type: inline-size;
+}
+
+.import-mapper-caption {
+    text-align: start;
+    padding: 8px 12px;
+    color: var(--app-muted);
+    font-size: 0.825rem;
+    font-weight: 600;
+}
+
+.import-mapper-table th,
+.import-mapper-table td {
+    white-space: nowrap;
+}
+
+.import-mapper-col-num {
+    display: block;
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--app-accent);
+}
+
+.import-mapper-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px 16px;
+}
+
+.import-mapper-fieldsets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px 16px;
+}
+
+.import-mapper-fieldset {
+    margin: 0;
+    padding: 12px 14px;
+    border: 1px solid var(--app-divider);
+    border-radius: 10px;
+    background: var(--app-surface);
+}
+
+.import-mapper-fieldset legend {
+    padding-inline: 6px;
+    font-size: 0.875rem;
+    font-weight: 650;
+}
+
+.import-mapper-radios {
+    display: grid;
+    gap: 8px;
+    margin-top: 4px;
+}
+
+.import-mapper-radio {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+
+.import-mapper-radio input {
+    accent-color: var(--app-accent);
+}
+
+.import-mapper-preview {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--app-accent) 35%, var(--app-divider));
+    border-radius: 10px;
+    background: var(--app-surface);
+}
+
+.import-mapper-preview-list {
+    display: grid;
+    gap: 6px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 0.875rem;
+}
+
+.import-mapper-preview-list li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 8px 12px;
+    align-items: baseline;
+    padding-top: 6px;
+    border-top: 1px solid var(--app-divider);
+}
+
+.import-mapper-preview-desc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--app-muted);
+}
+
+.import-amount-credit {
+    color: var(--dashboard-income);
+    font-weight: 650;
+    white-space: nowrap;
+}
+
+.import-amount-debit {
+    color: var(--dashboard-expense);
+    font-weight: 650;
+    white-space: nowrap;
+}
+
+.import-mapper-save {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 40px;
+    font-size: 0.9rem;
+}
+
+.import-mapper-save input {
+    accent-color: var(--app-accent);
+}
+
+@media (max-width: 767px) {
+    .import-mapper-table-wrap .import-table {
+        display: table;
+    }
+    .import-mapper-table-wrap .import-table thead {
+        position: static;
+        width: auto;
+        height: auto;
+        clip-path: none;
+        overflow: visible;
+    }
+    .import-mapper-table-wrap .import-table tbody {
+        display: table-row-group;
+    }
+    .import-mapper-table-wrap .import-table tr {
+        display: table-row;
+        border: 0;
+        padding: 0;
+    }
+    .import-mapper-table-wrap .import-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--app-divider);
+    }
 }

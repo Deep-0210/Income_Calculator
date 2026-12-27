@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest';
-import { PositionedText } from '../Components/Types/StatementImport';
-import { parseGenericStatement } from './StatementParsers/GenericStatement';
-import { prepareStatement } from './StatementParsers';
+import { PositionedText } from '../../src/Components/Types/StatementImport';
+import { parseGenericStatement } from '../../src/Service/StatementParsers/GenericStatement';
+import { markedTableDraft } from '../../src/Service/StatementParsers/GenericStatementLayout';
+import { statementMetadata } from '../../src/Service/StatementParsers/StatementText';
+import { prepareStatement } from '../../src/Service/StatementParsers';
 
 const starts = [25, 120, 220, 340, 430, 520];
 function line(page: number, y: number, cells: string[], offset = 0): PositionedText[] {
@@ -310,4 +312,187 @@ test('requires confirmation for a dollar symbol with no explicit currency code',
     expect(() => prepareStatement([page], [595], 'INR')).toThrow('Only INR');
     const foreign = page.map(item => item.text === '-$10.00' ? { ...item, text: '-US$10.00' } : item);
     expect(() => prepareStatement([foreign], [595], 'CAD')).toThrow('uses USD');
+});
+
+test('refines centered date and wide amount boundaries without leaking narration numbers or cross-page envelopes', () => {
+    const col = (page: number, y: number, items: Array<[string, number, number?]>): PositionedText[] =>
+        items.map(([text, x, width]) => ({
+            text, page, y, x, width: width ?? text.length * 4.2, height: 10,
+        }));
+
+    const page1 = [
+        ...col(1, 760, [['UNIVERSAL BANK', 40], ['From : 15/12/2025 To : 30/11/2026', 320]]),
+        ...col(1, 745, [['Page No .: 1', 490]]),
+        ...col(1, 710, [
+            ['Date', 44, 18], ['Narration', 150, 38], ['Value Dt', 355, 34],
+            ['Withdrawal Amt.', 420, 62], ['Deposit Amt.', 495, 50], ['Closing Balance', 555, 60],
+        ]),
+        // Left-aligned date at x=32..66 and narration starting at x=72 (left of header midpoint 106),
+        // plus store number 400001 at x=300 inside narration (right of naive midpoint 271)
+        ...col(1, 685, [
+            ['15/12/25', 32, 34], ['STORE', 72, 26], ['400001', 300, 26],
+            ['15/12/25', 352, 34], ['15,000.00', 440, 42], ['85,000.00', 570, 45],
+        ]),
+        ...col(1, 672, [['DOWNTOWN BRANCH', 72, 70]]),
+        ...col(1, 650, [
+            ['16/12/25', 32, 34], ['REVERSAL ENTRY PART 1', 72, 90],
+            ['16/12/25', 352, 34], ['-5,000.00', 440, 42], ['90,000.00', 570, 45],
+        ]),
+        ...col(1, 40, [['This is a computer generated statement and does not require signature', 40]]),
+    ];
+
+    const page2 = [
+        ...col(2, 760, [['UNIVERSAL BANK', 40], ['From : 15/12/2025 To : 30/11/2026', 320]]),
+        ...col(2, 745, [['Page No .: 2', 490]]),
+        // Wrapped narration continuation across headerless page break
+        ...col(2, 710, [['PART 2 ACROSS PAGE', 72, 78]]),
+        ...col(2, 680, [
+            ['17/12/25', 32, 34], ['CLIENT INVOICE', 72, 65],
+            ['17/12/25', 352, 34], ['20,000.00', 503, 42], ['1,10,000.00', 562, 53],
+        ]),
+        // 2-line horizontal summary grid
+        ...col(2, 620, [['Opening Balance', 60, 66], ['Debits', 200, 26], ['Credits', 300, 28], ['Closing Bal', 420, 46]]),
+        ...col(2, 605, [['1,00,000.00', 60, 50], ['10,000.00', 200, 42], ['20,000.00', 300, 42], ['1,10,000.00', 420, 50]]),
+        ...col(2, 40, [['This is a computer generated statement and does not require signature', 40]]),
+    ];
+
+    const { statement } = prepareStatement([page1, page2], [640, 640], 'INR');
+    expect(statement).toMatchObject({
+        parserId: 'generic-text-statement',
+        reconciled: true,
+        issues: [],
+        openingBalancePaise: 10000000,
+        closingBalancePaise: 11000000,
+    });
+    expect(statement?.rows).toEqual([
+        { sourceRowId: 'p1-r4', amountDate: '2025-12-15', description: 'STORE 400001 DOWNTOWN BRANCH', amount: 15000, amountType: 'Debit' },
+        { sourceRowId: 'p1-r6', amountDate: '2025-12-16', description: 'REVERSAL ENTRY PART 1 PART 2 ACROSS PAGE', amount: 5000, amountType: 'Credit' },
+        { sourceRowId: 'p2-r4', amountDate: '2025-12-17', description: 'CLIENT INVOICE', amount: 20000, amountType: 'Credit' },
+    ]);
+});
+
+test('supports Dutch, French, and Italian bank column labels globally', () => {
+    const { statement } = prepareStatement([[
+        ...line(1, 740, ['Currency: EUR']),
+        ...line(1, 700, ['Datum', 'Omschrijving', 'Af', 'Bij', 'Saldo']),
+        ...line(1, 680, ['2026-05-01', 'Albert Heijn', '24,50', '', '975,50']),
+        ...line(1, 660, ['2026-05-02', 'Salaris', '', '2.400,00', '3.375,50']),
+    ]], [595], 'EUR');
+    expect(statement?.reconciled).toBe(true);
+    expect(statement?.rows.map(row => [row.amountDate, row.description, row.amount, row.amountType])).toEqual([
+        ['2026-05-01', 'Albert Heijn', 24.5, 'Debit'],
+        ['2026-05-02', 'Salaris', 2400, 'Credit'],
+    ]);
+});
+
+test('extends one marked PDF table box across multiple pages and resolves ambiguous dates globally', () => {
+    const mk = (page: number, y: number, items: Array<[string, number, number]>): PositionedText[] =>
+        items.map(([text, x, posY]) => ({
+            text, page, y, x, width: text.length * 4, height: 10,
+            position: { x: Math.round((x / 600) * 10_000), y: posY },
+        }));
+
+    const page1 = [
+        ...mk(1, 700, [['Date', 50, 1200], ['Description', 150, 1200], ['Debit', 350, 1200], ['Credit', 430, 1200], ['Balance', 510, 1200]]),
+        ...mk(1, 670, [['01/03/2026', 50, 1500], ['March Opening Payout', 150, 1500], ['200.00', 430, 1500], ['1,200.00', 510, 1500]]),
+    ];
+    const page2 = [
+        ...mk(2, 700, [['Date', 50, 1200], ['Description', 150, 1200], ['Debit', 350, 1200], ['Credit', 430, 1200], ['Balance', 510, 1200]]),
+        ...mk(2, 670, [['15/03/2026', 50, 1500], ['Mid-month Utility', 150, 1500], ['50.00', 350, 1500], ['1,150.00', 510, 1500]]),
+    ];
+
+    const draft = markedTableDraft(
+        page1,
+        { page: 1, bounds: { left: 400, top: 1000, right: 9500, bottom: 3000 }, header: page1[0].position!, allPages: true },
+        0,
+        statementMetadata([]),
+        undefined,
+        600,
+        [{ page: 2, items: page2, rotation: 0 }],
+    );
+
+    expect(draft.layouts[0].mapping.dateOrder).toBe('day-first');
+    const statement = parseGenericStatement(draft, 0, draft.layouts[0].mapping, 'INR');
+    expect(statement.reconciled).toBe(true);
+    expect(statement.rows).toEqual([
+        { sourceRowId: 'p1-r2', amountDate: '2026-03-01', description: 'March Opening Payout', reference: undefined, amount: 200, amountType: 'Credit' },
+        { sourceRowId: 'p2-r2', amountDate: '2026-03-15', description: 'Mid-month Utility', reference: undefined, amount: 50, amountType: 'Debit' },
+    ]);
+});
+
+test('reads side-by-side dual-column PDF pages sequentially while keeping original source coordinates', () => {
+    const token = (text: string, x: number, y: number, locator?: string): PositionedText => ({
+        text,
+        page: 1,
+        x,
+        y,
+        width: text.length * 4.5,
+        height: 10,
+        locator,
+        position: { x: Math.round((x / 600) * 10_000), y: Math.round(((792 - y) / 792) * 10_000) },
+    });
+
+    const page: PositionedText[] = [
+        // Spanning banner above the dual panels containing dates across the midpoint must not inhibit splitting.
+        { ...token('Statement Period: 01/05/2026 to 06/05/2026', 180, 755), width: 220 },
+        token('Currency: USD', 40, 740),
+        // Left panel header & rows
+        token('Date', 40, 700),
+        token('Description', 110, 700),
+        token('Amount', 220, 700),
+        token('01/05/2026', 40, 680, 'p1-L1'),
+        token('Coffee Shop', 110, 680),
+        token('-4.50', 220, 680),
+        token('02/05/2026', 40, 660, 'p1-L2'),
+        token('Payroll', 110, 660),
+        token('+500.00', 220, 660),
+        // Right panel header & rows on exact same y coordinates
+        token('Date', 330, 700),
+        token('Description', 400, 700),
+        token('Amount', 510, 700),
+        token('15/05/2026', 330, 680, 'p1-R1'),
+        token('Bookstore', 400, 680),
+        token('-19.25', 510, 680),
+        token('16/05/2026', 330, 660, 'p1-R2'),
+        token('Gas Station', 400, 660),
+        token('-42.00', 510, 660),
+    ];
+
+    const { statement } = prepareStatement([page], [600], 'USD');
+    expect(statement?.rows).toEqual([
+        { sourceRowId: 'p1-L1', amountDate: '2026-05-01', description: 'Coffee Shop', amount: 4.5, amountType: 'Debit' },
+        { sourceRowId: 'p1-L2', amountDate: '2026-05-02', description: 'Payroll', amount: 500, amountType: 'Credit' },
+        { sourceRowId: 'p1-R1', amountDate: '2026-05-15', description: 'Bookstore', amount: 19.25, amountType: 'Debit' },
+        { sourceRowId: 'p1-R2', amountDate: '2026-05-16', description: 'Gas Station', amount: 42, amountType: 'Debit' },
+    ]);
+    // Right-panel highlight evidence must retain its original right-half x coordinate (~5500/10000).
+    expect(statement?.evidence?.['p1-R1']?.position?.x).toBe(5500);
+});
+
+test('infers headerless signed-amount balance-less statements while still rejecting unsigned-only single amounts', () => {
+    const signedRows: PositionedText[] = [
+        { text: 'Currency: USD', page: 1, y: 740, x: 40, width: 70, height: 10 },
+        { text: '15/05/2026', page: 1, y: 700, x: 40, width: 50, height: 10 },
+        { text: 'Uber Trip', page: 1, y: 700, x: 130, width: 60, height: 10 },
+        { text: '-$18.50', page: 1, y: 700, x: 480, width: 45, height: 10 },
+        { text: '16/05/2026', page: 1, y: 680, x: 40, width: 50, height: 10 },
+        { text: 'Card Refund', page: 1, y: 680, x: 130, width: 60, height: 10 },
+        { text: '+$25.00', page: 1, y: 680, x: 480, width: 45, height: 10 },
+        { text: '17/05/2026', page: 1, y: 660, x: 40, width: 50, height: 10 },
+        { text: 'Grocery Store', page: 1, y: 660, x: 130, width: 65, height: 10 },
+        { text: '(64.20)', page: 1, y: 660, x: 480, width: 45, height: 10 },
+    ];
+
+    const parsed = prepareStatement([signedRows], [595], 'USD');
+    expect(parsed.statement?.rows).toEqual([
+        { sourceRowId: 'p1-r2', amountDate: '2026-05-15', description: 'Uber Trip', amount: 18.5, amountType: 'Debit' },
+        { sourceRowId: 'p1-r3', amountDate: '2026-05-16', description: 'Card Refund', amount: 25, amountType: 'Credit' },
+        { sourceRowId: 'p1-r4', amountDate: '2026-05-17', description: 'Grocery Store', amount: 64.2, amountType: 'Debit' },
+    ]);
+
+    const unsignedRows = signedRows.map(item => (
+        item.x === 480 ? { ...item, text: item.text.replace(/[+$()-]/g, '') } : item
+    ));
+    const rejected = prepareStatement([unsignedRows], [595], 'USD');
+    expect(rejected.statement).toBeUndefined();
 });

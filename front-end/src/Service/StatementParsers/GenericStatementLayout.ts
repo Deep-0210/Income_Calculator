@@ -57,18 +57,25 @@ export interface MarkedTableArea {
     page: number;
     bounds: PageBounds;
     header: PagePosition | null;
+    allPages?: boolean;
+}
+
+export interface MarkedExtraPage {
+    page: number;
+    items: PositionedText[];
+    rotation: number;
 }
 
 const labels: Record<ColumnRole, RegExp> = {
-    date: /^(?:date(?: time)?|(?:transaction|txn|tran|trans|posting|posted|booking|book|entry|trade|trn|operation) date(?: time)?|date of transaction|date (?:d operation|operation)|paid on|buchungstag|buchungsdatum|fecha(?: de operacion)?|data (?:da operacao|movimento))$/,
-    valueDate: /^(?:(?:value|effective|settlement) date|valuta|wertstellung|date de valeur|fecha valor|data valor)$/,
-    description: /^(?:description|transaction description|details|transaction details|txn details|details of transaction|narration|narrative|transaction narrative|particulars|remarks|transaction remarks|notes|memo|payment details|merchant|payee|verwendungszweck|buchungstext|concepto|libelle(?: de l operation)?|descricao|historico)$/,
-    reference: /^(?:(?:transaction|txn|tran|chq|cheque|utr|ref|reference)(?: (?:no|number|id|ref|reference))?|chq ref(?: no)?|cheque reference|bank reference)$/,
-    debit: /^(?:(?:debit|debits|withdrawal|withdrawals|money out|paid out|outflow|dr)(?: (?:amount|amt))?|amount debited|ausgaben|soll|lastschrift|cargo|debito|saidas?)$/,
-    credit: /^(?:(?:credit|credits|deposit|deposits|money in|paid in|inflow|cr)(?: (?:amount|amt))?|amount credited|einnahmen|haben|gutschrift|abono|credito|entradas?)$/,
-    amount: /^(?:(?:(?:signed|transaction|txn|net) )?(?:amount|amt)|betrag|umsatz|montant|importe|valor)$/,
-    direction: /^(?:type|transaction type|txn type|direction|dr cr|cr dr|d c|c d|debit credit|credit debit|indicator|transaction indicator)$/,
-    balance: /^(?:(?:(?:running|available|closing|current|account|ledger) )?balance|saldo|kontostand|solde)$/,
+    date: /^(?:date(?: time)?|(?:transaction|txn|tran|trans|posting|posted|post|booking|book|entry|trade|trn|operation|completed|started|created|settled?) (?:date|dt)(?: time)?|txn dt|tran dt|trans dt|post dt|date (?:of )?(?:transaction|txn|operation)|date d operation|paid on|buchungstag|buchungsdatum|boekingsdatum|datum|fecha(?: de operacion)?|data(?: da operacao| movimento)?)$/,
+    valueDate: /^(?:(?:value|effective|settlement|val) (?:date|dt)|valuta|wertstellung|date de valeur|fecha valor|data valor|valutadatum)$/,
+    description: /^(?:description|transaction description|details|transaction details|txn details|details of transaction|narration|narrative|transaction narrative|particulars|remarks|transaction remarks|notes|memo|payment details|merchant|merchant name|payee|counterparty|beneficiary|omschrijving|naam omschrijving|verwendungszweck|buchungstext|empfanger|auftraggeber|concepto|libelle(?: de l operation)?|descricao|historico|descrizione)$/,
+    reference: /^(?:(?:transaction|txn|tran|chq|cheque|check|utr|rrn|ref|reference|doc|document|voucher)(?: (?:no|num|number|id|ref|reference))?|chq ref(?: no)?|cheque reference|bank reference|check ref|utr|rrn)$/,
+    debit: /^(?:(?:debit|debits|withdrawal|withdrawals|withdrawn|money out|paid out|outflow|dr|spent|charge|charges|expense|payments?)(?: (?:amount|amt|total))?|(?:withdrawal|debit) (?:amt|amount)|amount debited|paid|af|ausgaben|soll|lastschrift|belastung|cargo|debito|saidas?|addebiti)$/,
+    credit: /^(?:(?:credit|credits|deposit|deposits|deposited|money in|paid in|inflow|cr|received|income)(?: (?:amount|amt|total))?|(?:deposit|credit) (?:amt|amount)|amount credited|bij|einnahmen|haben|gutschrift|abono|credito|entradas?|accrediti)$/,
+    amount: /^(?:(?:(?:signed|transaction|txn|net|total|billing|settlement) )?(?:amount|amt)|betrag|umsatz|montant|importe|valor|bedrag|importo)$/,
+    direction: /^(?:type|transaction type|txn type|direction|dr cr|cr dr|d c|c d|debit credit|credit debit|indicator|transaction indicator|af bij|soll haben)$/,
+    balance: /^(?:(?:(?:running|available|closing|current|account|ledger|ending|new) )?(?:balance|bal)|closing bal|running bal|ending bal|saldo|kontostand|solde)$/,
 };
 
 const amountRoles = new Set<ColumnRole | undefined>(['amount', 'balance', 'debit', 'credit']);
@@ -85,7 +92,11 @@ const headerKey = (columns: LayoutColumn[]) => columns.map(column => column.labe
 const numeric = (value: string) => /\d/.test(parseMoneyParts(value)?.number ?? '');
 const rightEdge = (item: PositionedText) => item.x + item.width;
 const fallbackWidth = (lines: Line[]) => Math.max(595, ...lines.flatMap(line => line.items.map(item => rightEdge(item) + 25)));
-const descriptionEndRoles = new Set<ColumnRole | undefined>([...amountRoles, 'reference', 'direction']);
+const descriptionEndRoles = new Set<ColumnRole | undefined>([...amountRoles, 'reference', 'direction', 'valueDate']);
+const valuePrefix = /^(?:[$€£¥₹+−–—()-]|DR|CR|(?:us|ca|au?|s)?\$)$/i;
+const pageCounterPattern = /\bpage\s*(?:no\.?\s*[:.]?)?\s*\d+(?:\s*(?:of|\/)\s*\d+)?\b/gi;
+const pageSlashPattern = /\b\d+\s*(?:of|\/)\s*\d+\s*pages?\b/gi;
+const explicitChromeLine = /^(?:page\s*(?:no\.?\s*[:.]?)?\s*\d+(?:\s*(?:of|\/)\s*\d+)?|this is a computer generated statement\b.*)$/i;
 
 function columnBoundaries(columns: LayoutColumn[]) {
     return columns.slice(1).map((column, index) => {
@@ -95,6 +106,155 @@ function columnBoundaries(columns: LayoutColumn[]) {
         // Text can extend past a short description heading. Amounts keep their original alignment boundary.
         return { midpoint, text: descriptionEnd ? Math.max(midpoint, column.x - 3) : midpoint };
     });
+}
+
+function refinedBoundaries(columns: LayoutColumn[], sampleLines: Line[]) {
+    const boundaries = columnBoundaries(columns);
+    if (!sampleLines.length || columns.length < 2) return boundaries;
+
+    const roles = columns.map(column => columnRole(column.label));
+    const dataLines = sampleLines
+        .filter(line => line.items.length >= 2 && line.items.some(item => looksLikeDate(display(item.text)) || numeric(display(item.text))))
+        .slice(0, 120);
+    if (!dataLines.length) return boundaries;
+
+    for (let i = 0; i < boundaries.length; i++) {
+        const leftCol = columns[i];
+        const rightCol = columns[i + 1];
+        const prevX = i === 0 ? 0 : boundaries[i - 1].midpoint;
+        const nextLimit = i + 2 < columns.length ? columns[i + 2].x - 2 : Infinity;
+        const midpoint = boundaries[i].midpoint;
+
+        // Centered date headers (e.g. HDFC Date / Narration) can put body narration left of header midpoint.
+        if (roles[i] === 'date' || roles[i] === 'valueDate') {
+            let maxDateRight = -Infinity;
+            let minNextX = Infinity;
+            let matches = 0;
+            for (const line of dataLines) {
+                const dateIndex = line.items.findIndex(item => {
+                    const text = display(item.text);
+                    if (!looksLikeDate(text)) return false;
+                    const center = item.x + Math.min(item.width / 2, 26);
+                    return item.x >= prevX - 4 && center < rightCol.x + 12
+                        && (i === 0 || Math.abs(center - (leftCol.x + leftCol.right) / 2) <= Math.abs(center - (columns[i - 1].x + columns[i - 1].right) / 2) + 8);
+                });
+                if (dateIndex < 0) continue;
+                const dateItem = line.items[dateIndex];
+                const dateRight = rightEdge(dateItem);
+                const nextItem = line.items[dateIndex + 1];
+                if (nextItem && nextItem.x > dateRight + 0.5 && nextItem.x < midpoint && nextItem.x <= rightCol.right + 16) {
+                    maxDateRight = Math.max(maxDateRight, dateRight);
+                    minNextX = Math.min(minNextX, nextItem.x);
+                    matches++;
+                }
+            }
+            if (matches >= 1 && maxDateRight > 0 && minNextX < Infinity && maxDateRight < minNextX - 0.5) {
+                const gutter = (maxDateRight + minNextX) / 2;
+                if (gutter < boundaries[i].midpoint) {
+                    boundaries[i] = {
+                        midpoint: gutter,
+                        text: Math.min(boundaries[i].text, gutter),
+                    };
+                }
+            }
+        }
+
+        // Wide gaps before right-aligned value/amount/balance columns can pull trailing description numbers out of description.
+        if ((amountRoles.has(roles[i + 1]) || roles[i + 1] === 'valueDate') && !amountRoles.has(roles[i]) && roles[i] !== 'date' && roles[i] !== 'valueDate') {
+            let minRightX = Infinity;
+            let rightMatches = 0;
+            const searchFloor = Math.max(leftCol.right + 2, boundaries[i].midpoint - 25);
+            const searchCeiling = Math.min(nextLimit, rightCol.right + 18);
+            const expectsDate = roles[i + 1] === 'valueDate';
+
+            for (const line of dataLines) {
+                if (!line.items.some(item => looksLikeDate(display(item.text)))) continue;
+                for (let k = 0; k < line.items.length; k++) {
+                    const item = line.items[k];
+                    const text = display(item.text);
+                    if (expectsDate ? !looksLikeDate(text) : !numeric(text)) continue;
+                    const r = rightEdge(item);
+                    const alignedWithCol = item.x >= rightCol.x - 42 && r <= searchCeiling
+                        && (item.x >= rightCol.x - 16 || Math.abs(r - rightCol.right) <= 18);
+                    if (!alignedWithCol || item.x < searchFloor) continue;
+
+                    let leftEdge = item.x;
+                    if (!expectsDate) {
+                        const prevItem = k > 0 ? line.items[k - 1] : undefined;
+                        if (prevItem && valuePrefix.test(display(prevItem.text)) && item.x - rightEdge(prevItem) <= 14 && prevItem.x >= leftCol.right + 2) {
+                            leftEdge = prevItem.x;
+                        }
+                    }
+                    minRightX = Math.min(minRightX, leftEdge);
+                    rightMatches++;
+                }
+            }
+
+            if (rightMatches >= 1 && minRightX < Infinity) {
+                let maxPrefixRight = -Infinity;
+                for (const line of dataLines) {
+                    for (const item of line.items) {
+                        const r = rightEdge(item);
+                        if (item.x >= prevX && r < minRightX - 1 && r < rightCol.x - 18) {
+                            if ((!numeric(display(item.text)) && !looksLikeDate(display(item.text))) || r < rightCol.x - 36) {
+                                maxPrefixRight = Math.max(maxPrefixRight, r);
+                            }
+                        }
+                    }
+                }
+                const safeFloor = Math.max(leftCol.right, maxPrefixRight > 0 ? maxPrefixRight + 2 : leftCol.right);
+                const targetMid = Math.min(rightCol.x - 6, minRightX - 4);
+                if (targetMid > boundaries[i].midpoint && targetMid >= safeFloor) {
+                    boundaries[i] = {
+                        midpoint: targetMid,
+                        text: Math.max(boundaries[i].text, targetMid),
+                    };
+                } else if (minRightX < boundaries[i].midpoint && maxPrefixRight > 0 && maxPrefixRight < minRightX - 1) {
+                    const gutter = (maxPrefixRight + minRightX) / 2;
+                    boundaries[i] = {
+                        midpoint: gutter,
+                        text: Math.max(Math.min(boundaries[i].text, minRightX - 2), gutter),
+                    };
+                }
+            }
+        }
+    }
+    return boundaries;
+}
+
+function repeatedEnvelopeSet(pages: Line[][]): Set<Line> {
+    const repeated = new Set<Line>();
+    if (pages.length < 2) return repeated;
+
+    const byText = new Map<string, { page: number; line: Line }[]>();
+    pages.forEach((lines, page) => {
+        for (const line of lines) {
+            const text = display(lineText(line));
+            if (!text) continue;
+            if (explicitChromeLine.test(text)) {
+                repeated.add(line);
+                continue;
+            }
+            const hasDate = line.items.some(item => looksLikeDate(display(item.text)));
+            const hasMoney = line.items.some(item => /\d+[.,]\d{2}\b/.test(display(item.text)));
+            if (hasDate && hasMoney && !/\b(?:page\s*(?:no\.?)?\s*\d+|statement\s+(?:period|date|from)|from\s*[:]\s*\d)/i.test(text)) {
+                continue;
+            }
+            const fingerprint = text.toLowerCase().replace(pageCounterPattern, 'page #').replace(pageSlashPattern, '# pages');
+            const list = byText.get(fingerprint) ?? [];
+            list.push({ page, line });
+            byText.set(fingerprint, list);
+        }
+    });
+
+    for (const entries of byText.values()) {
+        if (entries.length < 2) continue;
+        for (const entry of entries) {
+            const hasPeerAtSameY = entries.some(other => other.page !== entry.page && Math.abs(other.line.y - entry.line.y) <= 12);
+            if (hasPeerAtSameY) repeated.add(entry.line);
+        }
+    }
+    return repeated;
 }
 
 function readCells(line: Line, boundaries: ReturnType<typeof columnBoundaries>) {
@@ -121,18 +281,30 @@ export function readLayoutRows(draft: GenericStatementDraft, layoutIndex: number
     const layout = draft.layouts[layoutIndex];
     if (!layout) return [];
     if (layout.markedRows) return layout.markedRows;
+    const repeatedChrome = repeatedEnvelopeSet(draft.pages);
+    const matchesPerPage = draft.pages.map(lines => {
+        if (!layout.header) return undefined;
+        const headers = lines.flatMap((_, index) => headersAt(lines, index));
+        return { matching: matchingHeader(layout, headers), headers };
+    });
+    const sampleLines = draft.pages.flatMap((lines, page) => {
+        if (layout.header && page < layout.header.page) return [];
+        const entry = matchesPerPage[page];
+        if (entry && !entry.matching && entry.headers.some(header => isTransactionHeader(header.columns))) return [];
+        const start = entry?.matching ? entry.matching.bottom + 1 : 0;
+        return lines.slice(start).filter(line => !repeatedChrome.has(line));
+    });
+    const globalBoundaries = refinedBoundaries(layout.columns, sampleLines);
+
     return draft.pages.flatMap((lines, page) => {
-        let matching: { columns: LayoutColumn[]; bottom: number } | undefined;
-        if (layout.header) {
-            const headers = lines.flatMap((_, index) => headersAt(lines, index));
-            matching = matchingHeader(layout, headers);
-            if (!matching && headers.some(header => isTransactionHeader(header.columns))) return [];
-        }
-        const columns = matching?.columns ?? layout.columns;
-        const boundaries = columnBoundaries(columns);
+        const entry = matchesPerPage[page];
+        const matching = entry?.matching;
+        if (layout.header && !matching && entry?.headers.some(header => isTransactionHeader(header.columns))) return [];
+        const boundaries = matching ? refinedBoundaries(matching.columns, sampleLines) : globalBoundaries;
         return lines.flatMap((line, index) => {
             if (matching && index <= matching.bottom) return [];
             if (layout.header && page < layout.header.page) return [];
+            if (repeatedChrome.has(line)) return [];
             return [{ page: page + 1, line: index + 1, ...readCells(line, boundaries), items: line.items }];
         });
     });
@@ -193,6 +365,7 @@ export function markedTableDraft(
     details: ReturnType<typeof statementMetadata>,
     previous: Pick<ParsedStatement, 'evidence'> | undefined,
     pageWidth?: number,
+    extraPages: MarkedExtraPage[] = [],
 ): GenericStatementDraft {
     const lines = markedLines(items, area.bounds);
     if (!lines.length) throw new Error('No readable text was found in this area. Select a larger area or retry the page.');
@@ -207,34 +380,57 @@ export function markedTableDraft(
         throw new Error('Choose a header with 2 to 14 readable columns, or use numbered columns from the selected rows.');
     }
     const mapping = mappedColumns(columns);
-    const boundaries = columnBoundaries(columns);
-    const prior = Object.entries(previous?.evidence ?? {}).filter(([id, evidence]) => (
-        id.startsWith(`p${area.page}-`) && !id.includes('-m') && evidence.position
-    ));
-    const used = new Set<string>();
-    const rows = body.map(line => {
-        const read = readCells(line, boundaries);
-        const date = mapping.date ?? read.cells.findIndex(looksLikeDate);
-        const anchor = columnAnchor(read.cellItems[date] ?? []) ?? line.items.find(item => looksLikeDate(item.text)) ?? line.items[0];
-        const known = prior.find(([id, evidence]) => !used.has(id) && line.items.some(item => (
-            item.position && sameSourceLine(item.position, evidence.position!, rotation)
-        )));
-        const point = anchor.position!;
-        const physicalId = `p${area.page}-o${point.y}-${point.x}`;
-        const candidate = known?.[0] ?? anchor.locator
-            ?? (line.wholeLine && rotation === 0 ? `p${area.page}-r${line.number}` : physicalId);
-        const sourceRowId = used.has(candidate) ? physicalId : candidate;
-        if (used.has(sourceRowId)) throw new Error('Some lines overlap in the marked area. Select one table at a time or retry the page.');
-        used.add(sourceRowId);
-        return {
-            page: area.page, line: line.number, ...read, items: line.items,
-            sourceRowId, sourcePosition: known?.[1].position ?? point,
-        };
-    });
+    const boundaries = refinedBoundaries(columns, body.map(line => ({ y: line.y, items: line.items })));
+
+    function extractPageRows(pageNumber: number, pageBody: ReturnType<typeof markedLines>, pageRotation: number) {
+        const prior = Object.entries(previous?.evidence ?? {}).filter(([id, evidence]) => (
+            id.startsWith(`p${pageNumber}-`) && !id.includes('-m') && evidence.position
+        ));
+        const used = new Set<string>();
+        return pageBody.map(line => {
+            const read = readCells(line, boundaries);
+            const date = mapping.date ?? read.cells.findIndex(looksLikeDate);
+            const anchor = columnAnchor(read.cellItems[date] ?? []) ?? line.items.find(item => looksLikeDate(item.text)) ?? line.items[0];
+            const known = prior.find(([id, evidence]) => !used.has(id) && line.items.some(item => (
+                item.position && sameSourceLine(item.position, evidence.position!, pageRotation)
+            )));
+            const point = anchor.position!;
+            const physicalId = `p${pageNumber}-o${point.y}-${point.x}`;
+            const candidate = known?.[0] ?? anchor.locator
+                ?? (line.wholeLine && pageRotation === 0 ? `p${pageNumber}-r${line.number}` : physicalId);
+            const sourceRowId = used.has(candidate) ? physicalId : candidate;
+            if (used.has(sourceRowId)) throw new Error('Some lines overlap in the marked area. Select one table at a time or retry the page.');
+            used.add(sourceRowId);
+            return {
+                page: pageNumber, line: line.number, ...read, items: line.items,
+                sourceRowId, sourcePosition: known?.[1].position ?? point,
+            };
+        });
+    }
+
+    const headerKeySignature = headerIndex >= 0 ? heading(lineText(lines[headerIndex])) : '';
+    const maxPage = Math.max(area.page, ...extraPages.map(entry => entry.page));
+    const pages: Line[][] = Array.from({ length: maxPage }, () => []);
+    pages[area.page - 1] = body;
+    const rows = [...extractPageRows(area.page, body, rotation)];
+
+    for (const extra of extraPages) {
+        const extraLines = markedLines(extra.items, area.bounds);
+        if (!extraLines.length) continue;
+        const extraBody = headerKeySignature
+            ? extraLines.filter(line => heading(lineText(line)) !== headerKeySignature)
+            : extraLines;
+        if (!extraBody.length) continue;
+        pages[extra.page - 1] = extraBody;
+        rows.push(...extractPageRows(extra.page, extraBody, extra.rotation));
+    }
+
+    rows.sort((first, second) => first.page - second.page || first.line - second.line);
     dateOrderFor(mapping, columns, rows);
-    const pages = Array.from({ length: area.page }, (_unused, index) => index === area.page - 1 ? body : []);
     return {
-        ...details, pages, markedPage: area.page,
+        ...details,
+        pages,
+        ...(extraPages.length ? {} : { markedPage: area.page }),
         headerCurrency: extractHeaderCurrency(columns),
         layouts: [{
             columns,
@@ -256,7 +452,7 @@ function mappedColumns(columns: LayoutColumn[]): ColumnMapping {
     const credit = pick('credit');
     const amount = pick('amount');
     const direction = pick('direction');
-    const transactionDate = columns.findIndex(column => /^(?:(?:transaction|txn|tran|trans|trn) date(?: time)?|date of transaction)$/.test(heading(column.label)));
+    const transactionDate = columns.findIndex(column => /^(?:(?:transaction|txn|tran|trans|trn|posting|post|booking) (?:date|dt)(?: time)?|txn dt|tran dt|trans dt|post dt|date (?:of )?(?:transaction|txn))$/.test(heading(column.label)));
     return {
         date: transactionDate >= 0 ? transactionDate : pick('date') ?? pick('valueDate'),
         description: pick('description'), reference: pick('reference'), balance: pick('balance'),
@@ -350,8 +546,162 @@ function sampleColumns(lines: Line[]) {
     return columns.sort((a, b) => a.x - b.x).map((column, index) => ({ ...column, label: `Column ${index + 1}` }));
 }
 
+const strongDualMoney = (value: string) => /\d+[.,]\d{2}\b/.test(value)
+    || Boolean(parseMoneyParts(value)?.direction)
+    || currencyMarkers(value).length > 0;
+
+function sideHeader(lines: Line[]) {
+    for (let i = 0; i < lines.length; i++) {
+        const match = headersAt(lines, i).find(({ columns }) => isTransactionHeader(columns));
+        if (match) return { ...match, start: i };
+    }
+}
+
+function normalizeDualColumnPage(page: PositionedText[], pageWidth?: number): PositionedText[] {
+    if (page.length < 4) return page;
+    const lines = groupLines(page);
+    const width = pageWidth ?? fallbackWidth(lines);
+    const minSplitX = width * 0.36;
+    const maxSplitX = width * 0.64;
+
+    const candidates = new Set<number>([width * 0.5]);
+    for (const line of lines) {
+        if (line.items.length < 4) continue;
+        for (let i = 0; i + 1 < line.items.length; i++) {
+            const gapLeft = rightEdge(line.items[i]);
+            const gapRight = line.items[i + 1].x;
+            const center = (gapLeft + gapRight) / 2;
+            if (gapRight - gapLeft >= 8 && center >= minSplitX && center <= maxSplitX) {
+                candidates.add(Math.round(center * 10) / 10);
+            }
+        }
+    }
+
+    let best: {
+        splitX: number;
+        score: number;
+        bandTop: number;
+        bandBottom: number;
+    } | undefined;
+
+    for (const splitX of candidates) {
+        const leftLines: Line[] = [];
+        const rightLines: Line[] = [];
+        const anchorYs: number[] = [];
+        let dualDataLines = 0;
+
+        for (const line of lines) {
+            const crosses = line.items.some(item => item.x < splitX - 1 && rightEdge(item) > splitX + 1);
+            if (crosses) continue;
+            const left = line.items.filter(item => rightEdge(item) <= splitX + 1);
+            const right = line.items.filter(item => item.x >= splitX - 1);
+            if (left.length) leftLines.push({ y: line.y, items: left });
+            if (right.length) rightLines.push({ y: line.y, items: right });
+
+            const leftData = left.some(item => looksLikeDate(display(item.text))) && left.some(item => strongDualMoney(display(item.text)));
+            const rightData = right.some(item => looksLikeDate(display(item.text))) && right.some(item => strongDualMoney(display(item.text)));
+            if (leftData && rightData) {
+                dualDataLines++;
+                anchorYs.push(line.y);
+            } else if (leftData || rightData) {
+                anchorYs.push(line.y);
+            }
+        }
+
+        const leftHeader = sideHeader(leftLines);
+        const rightHeader = sideHeader(rightLines);
+        const dualHeaders = Boolean(leftHeader && rightHeader);
+        if (!dualHeaders && dualDataLines < 2) continue;
+
+        if (leftHeader) anchorYs.push(leftLines[leftHeader.start].y, leftLines[leftHeader.bottom].y);
+        if (rightHeader) anchorYs.push(rightLines[rightHeader.start].y, rightLines[rightHeader.bottom].y);
+        if (!anchorYs.length) continue;
+
+        const bandTop = Math.max(...anchorYs) + 2;
+        let bandBottom = Math.min(...anchorYs) - 2;
+        for (const line of lines) {
+            if (line.y >= bandBottom || line.y < bandBottom - 20) continue;
+            const crosses = line.items.some(item => item.x < splitX - 1 && rightEdge(item) > splitX + 1);
+            const text = display(lineText(line));
+            if (crosses || explicitChromeLine.test(text) || /\b(?:total|balance|page)\b/i.test(text)) break;
+            bandBottom = line.y - 2;
+        }
+
+        const hasCrossingDataInBand = lines.some(line => line.y <= bandTop && line.y >= bandBottom
+            && line.items.some(item => item.x < splitX - 1 && rightEdge(item) > splitX + 1)
+            && line.items.some(item => looksLikeDate(display(item.text)) || strongDualMoney(display(item.text))));
+        if (hasCrossingDataInBand) continue;
+
+        const score = (dualHeaders ? 50 : 0) + dualDataLines * 10 - Math.abs(splitX - width * 0.5) * 0.01;
+        if (!best || score > best.score) best = { splitX, score, bandTop, bandBottom };
+    }
+
+    if (!best) return page;
+    const { splitX, bandTop, bandBottom } = best;
+    const yOffset = (bandTop - bandBottom) + 40;
+
+    const leftBandLines: Line[] = [];
+    const rightBandLines: Line[] = [];
+    const aboveOrStraddle: PositionedText[] = [];
+    const below: PositionedText[] = [];
+
+    for (const line of lines) {
+        if (line.y > bandTop) {
+            aboveOrStraddle.push(...line.items);
+            continue;
+        }
+        if (line.y < bandBottom) {
+            below.push(...line.items);
+            continue;
+        }
+        const crosses = line.items.some(item => item.x < splitX - 1 && rightEdge(item) > splitX + 1);
+        if (crosses) {
+            aboveOrStraddle.push(...line.items);
+            continue;
+        }
+        const left = line.items.filter(item => rightEdge(item) <= splitX + 1);
+        const right = line.items.filter(item => item.x >= splitX - 1);
+        if (left.length) leftBandLines.push({ y: line.y, items: left });
+        if (right.length) rightBandLines.push({ y: line.y, items: right });
+    }
+
+    const leftHeader = sideHeader(leftBandLines);
+    const rightHeader = sideHeader(rightBandLines);
+    const skipRightHeader = Boolean(
+        leftHeader && rightHeader
+        && (headerKey(leftHeader.columns) === headerKey(rightHeader.columns)
+            || equivalentColumns(leftHeader.columns, rightHeader.columns)),
+    );
+
+    const leftItems = leftBandLines.flatMap(line => line.items);
+    const keptRightLines = rightBandLines.filter((_line, index) => (
+        !(skipRightHeader && rightHeader && index >= rightHeader.start && index <= rightHeader.bottom)
+    ));
+    const rightItems = keptRightLines.flatMap(line => line.items);
+    if (!rightItems.length) return page;
+
+    let shiftX: number;
+    if (leftHeader && rightHeader) {
+        shiftX = rightHeader.columns[0].x - leftHeader.columns[0].x;
+    } else {
+        const leftDateXs = leftItems.filter(item => looksLikeDate(display(item.text))).map(item => item.x).sort((a, b) => a - b);
+        const rightDateXs = rightItems.filter(item => looksLikeDate(display(item.text))).map(item => item.x).sort((a, b) => a - b);
+        shiftX = leftDateXs.length && rightDateXs.length
+            ? rightDateXs[Math.floor(rightDateXs.length / 2)] - leftDateXs[Math.floor(leftDateXs.length / 2)]
+            : Math.min(...rightItems.map(item => item.x)) - Math.min(...leftItems.map(item => item.x));
+    }
+
+    return [
+        ...aboveOrStraddle,
+        ...leftItems,
+        ...rightItems.map(item => ({ ...item, x: item.x - shiftX, y: item.y - yOffset })),
+        ...below.map(item => ({ ...item, y: item.y - yOffset })),
+    ];
+}
+
 export function inspectGenericStatement(pages: PositionedText[][], pageWidths?: number[]): GenericStatementDraft {
-    const lines = pages.map(groupLines);
+    const normalizedPages = pages.map((page, index) => normalizeDualColumnPage(page, pageWidths?.[index]));
+    const lines = normalizedPages.map(groupLines);
     const { metadata, redact } = statementMetadata(lines.flatMap(page => page.map(lineText)));
     const layouts: TableLayout[] = [];
     const headerKeys = new Set<string>();
