@@ -52,7 +52,7 @@ const emailKey: Options['keyGenerator'] = req => (
 );
 const userIdKey: Options['keyGenerator'] = (_req, res) => String(res.locals.userId);
 
-const importPreviewLimit = createRateLimiter('import-preview-user', 30, userIdKey, 'IMPORT_RATE_LIMIT');
+const importPreviewLimit = createRateLimiter('import-preview-user', 150, userIdKey, 'IMPORT_RATE_LIMIT');
 const importSaveLimit = createRateLimiter('import-save-user', 10, userIdKey, 'IMPORT_RATE_LIMIT');
 
 // --- Authentication & Registration ---
