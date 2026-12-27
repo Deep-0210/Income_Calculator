@@ -224,3 +224,17 @@ export interface SavedBankMapping extends SavedMappingPayload {
     createdAt: string;
     updatedAt: string;
 }
+
+export const OCR_LANGUAGES = [
+    { code: 'eng', label: 'English (built-in offline)' },
+    { code: 'deu', label: 'Deutsch — German' },
+    { code: 'fra', label: 'Français — French' },
+    { code: 'spa', label: 'Español — Spanish' },
+    { code: 'ita', label: 'Italiano — Italian' },
+    { code: 'por', label: 'Português — Portuguese' },
+    { code: 'nld', label: 'Nederlands — Dutch' },
+    { code: 'hin', label: 'हिन्दी — Hindi' },
+] as const;
+
+export type OcrLanguage = (typeof OCR_LANGUAGES)[number]['code'];
+export const DEFAULT_OCR_LANGUAGE: OcrLanguage = 'eng';

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { expect, test, vi } from 'vitest';
-import { readPdfStatement } from './PdfStatement';
+import { readPdfStatement } from '../../src/Service/PdfStatement';
 
 const { getDocument } = vi.hoisted(() => ({ getDocument: vi.fn() }));
 vi.mock('pdfjs-dist', () => ({ getDocument, GlobalWorkerOptions: {}, OPS: {}, PasswordException: class extends Error {} }));

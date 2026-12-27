@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { adaptDescriptionDirection, extractCounterpartyKey, suggestDescription } from './DescriptionSuggestion';
+import { adaptDescriptionDirection, extractCounterpartyKey, suggestDescription } from '../../../src/Service/StatementParsers/DescriptionSuggestion';
 
 describe('suggestDescription', () => {
     test('expands truncated LAST FIRST UPI names using VPA handle for Credit and Debit', () => {

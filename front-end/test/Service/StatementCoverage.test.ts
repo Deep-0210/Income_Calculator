@@ -1,14 +1,14 @@
 // @vitest-environment node
 import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, test } from 'vitest';
-import type { PositionedText } from '../Components/Types/StatementImport';
-import { CurrencyCode, toMinorUnits } from '../Utils/currency';
-import { prepareStatement } from './StatementParsers';
-import { parseGenericStatement } from './StatementParsers/GenericStatement';
-import type { ColumnMapping } from './StatementParsers/GenericStatementLayout';
-import { money } from './StatementParsers/StatementText';
-import { originalPagePosition } from './StatementPageGeometry';
-import { automaticImportProblem } from './StatementReview';
+import type { PositionedText } from '../../src/Components/Types/StatementImport';
+import { CurrencyCode, toMinorUnits } from '../../src/Utils/currency';
+import { prepareStatement } from '../../src/Service/StatementParsers';
+import { parseGenericStatement } from '../../src/Service/StatementParsers/GenericStatement';
+import type { ColumnMapping } from '../../src/Service/StatementParsers/GenericStatementLayout';
+import { money } from '../../src/Service/StatementParsers/StatementText';
+import { originalPagePosition } from '../../src/Service/StatementPageGeometry';
+import { automaticImportProblem } from '../../src/Service/StatementReview';
 
 interface CoverageEntry {
     fixture: string;
@@ -30,7 +30,7 @@ interface CoverageEntry {
 }
 
 let pdf: typeof import('pdfjs-dist');
-const fixtureUrl = (name: string) => new URL(`../../test/fixtures/${name}`, import.meta.url);
+const fixtureUrl = (name: string) => new URL(`../fixtures/${name}`, import.meta.url);
 const textPages = (pages: PositionedText[][]) => pages.map((_page, index) => ({ page: index + 1, status: 'read' as const }));
 
 beforeAll(async () => {
